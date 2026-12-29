@@ -1,0 +1,12 @@
+# Copy this file to .dev.vars for local development with `npm run dev`
+# Never commit .dev.vars to version control.
+
+GOOGLE_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
+SESSION_SECRET=replace-with-at-least-32-random-characters
+ALLOWED_EMAIL=you@gmail.com
+
+# Optional: track actual daily Workers AI Neurons from Cloudflare GraphQL Analytics
+# (can also be configured from the web Settings UI after deploying)
+# CLOUDFLARE_ACCOUNT_ID=your-32-char-cloudflare-account-id
+# CLOUDFLARE_API_TOKEN=your-cloudflare-account-analytics-read-token

@@ -143,11 +143,35 @@ const ICON_SORT = `<svg class="sort-icon" width="13" height="13" viewBox="0 0 16
 	<path class="sort-down" d="M4.75 9.75L8 13L11.25 9.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
+const ICON_CHECK_CIRCLE = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+	<circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5"/>
+	<path d="M5.2 8.1L7.1 10L10.8 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const ICON_CLOCK = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+	<circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5"/>
+	<path d="M8 4.75V8.25L10.25 9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const ICON_ALERT = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+	<path d="M8 2.25L14.25 13.25H1.75L8 2.25Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+	<path d="M8 6.25V9.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+	<circle cx="8" cy="11.4" r="0.75" fill="currentColor"/>
+</svg>`;
+
+const ICON_BOOKMARK = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+	<path d="M4 2.5H12C12.28 2.5 12.5 2.72 12.5 3V13.5L8 10.6L3.5 13.5V3C3.5 2.72 3.72 2.5 4 2.5Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+</svg>`;
+
 function renderNotice(notice?: { type: "ok" | "err" | "warn"; text: string } | null): string {
 	if (!notice) return "";
+	const icon =
+		notice.type === "ok" ? ICON_CHECK_CIRCLE : notice.type === "warn" ? ICON_CLOCK : ICON_ALERT;
 	const roleAttr = notice.type === "err" ? ' role="alert"' : ' role="status"';
 	return `<div class="alert alert-${notice.type}"${roleAttr}>
-		<div>${escapeHtml(notice.text)}</div>
+		<span class="alert-icon">${icon}</span>
+		<div class="alert-body">${escapeHtml(notice.text)}</div>
+		<button type="button" class="alert-close" aria-label="Dismiss notification">&times;</button>
 	</div>`;
 }
 
@@ -206,6 +230,9 @@ export function renderJobsBoardPage(input: {
 
 	const defaultRegion = settings.default_region_filter || "INDIA_REMOTE";
 	const includeStretchDefault = settings.include_stretch_by_default !== 0;
+	const maxExpYears = settings.max_exp_years ?? 3;
+	const strictIndia = settings.strict_india_eligibility !== 0;
+	const stretchRangeLabel = `${Math.max(1, maxExpYears - 2)}–${maxExpYears}y`;
 	const runMeta = runStatusMeta(settings.last_run_status);
 	const lastRunText = settings.last_run_at
 		? `<time datetime="${escapeHtml(settings.last_run_at)}">${escapeHtml(settings.last_run_at.replace("T", " ").slice(0, 16))} UTC</time>`
@@ -226,6 +253,7 @@ export function renderJobsBoardPage(input: {
 		{ id: "Remote", label: `Remote (${regionCount("Remote")})` },
 		{ id: "Europe", label: `Europe (${regionCount("Europe")})` },
 		{ id: "APAC", label: `APAC (${regionCount("APAC")})` },
+		...(!strictIndia ? [{ id: "US", label: `US (${regionCount("US")})` }] : []),
 	]
 		.map((p) => {
 			const active = defaultRegion === p.id;
@@ -393,6 +421,7 @@ export function renderJobsBoardPage(input: {
 							: "";
 
 						return `<tr
+							data-job-id="${escapeHtml(job.id)}"
 							data-company="${escapeHtml(job.company)}"
 							data-role="${escapeHtml(job.title)}"
 							data-category="${escapeHtml(job.role_category)}"
@@ -454,6 +483,16 @@ export function renderJobsBoardPage(input: {
 										<span class="visually-hidden"> for ${escapeHtml(job.title)} at ${escapeHtml(job.company)}</span>
 										${ICON_EXTERNAL}
 									</a>
+									<button
+										type="button"
+										class="btn btn-sm btn-quiet js-save-job-btn"
+										data-save-job-id="${escapeHtml(job.id)}"
+										aria-pressed="false"
+									>
+										${ICON_BOOKMARK}
+										<span class="save-label">Save</span>
+										<span class="visually-hidden"> ${escapeHtml(job.title)} at ${escapeHtml(job.company)}</span>
+									</button>
 									${adminRowActions}
 								</div>
 							</td>
@@ -519,6 +558,45 @@ export function renderJobsBoardPage(input: {
 				</div>
 			</div>
 
+			<form method="post" action="/admin/settings" class="settings-fieldset">
+				<legend>Candidate Profile &amp; Board Defaults</legend>
+				<p class="field-hint">Customize the experience ceiling, regional eligibility rules, and default public board filters.</p>
+				<div class="settings-grid">
+					<div class="field">
+						<label for="pref-max-exp">Max Experience Cap (years)</label>
+						<input id="pref-max-exp" type="number" inputmode="numeric" name="max_exp_years" min="1" max="15" value="${maxExpYears}" />
+					</div>
+					<div class="field">
+						<label for="pref-india-mode">Location Eligibility Rule</label>
+						<select id="pref-india-mode" name="strict_india_eligibility">
+							<option value="1"${strictIndia ? " selected" : ""}>India + India-eligible Remote only</option>
+							<option value="0"${!strictIndia ? " selected" : ""}>Global / All Regions (include US/EU-only)</option>
+						</select>
+					</div>
+					<div class="field">
+						<label for="pref-default-region">Default Board Region View</label>
+						<select id="pref-default-region" name="default_region_filter">
+							${["INDIA_REMOTE", "ALL", "India", "Remote", "Europe", "APAC"]
+								.map(
+									(r) =>
+										`<option value="${escapeHtml(r)}"${defaultRegion === r ? " selected" : ""}>${escapeHtml(r)}</option>`,
+								)
+								.join("")}
+						</select>
+					</div>
+					<div class="field">
+						<label for="pref-stretch">Include Stretch Roles by Default</label>
+						<div class="settings-actions">
+							<select id="pref-stretch" class="input-grow" name="include_stretch_by_default">
+								<option value="1"${includeStretchDefault ? " selected" : ""}>Yes (include ${escapeHtml(stretchRangeLabel)} stretch)</option>
+								<option value="0"${!includeStretchDefault ? " selected" : ""}>No (strictly &lt; ${maxExpYears}y only)</option>
+							</select>
+							<button class="btn btn-primary btn-sm" type="submit" name="action" value="save_preferences">Save Profile</button>
+						</div>
+					</div>
+				</div>
+			</form>
+
 			<form method="post" action="/admin/sources" class="settings-fieldset">
 				<legend>Add Career Website / ATS Source</legend>
 				<div class="settings-grid">
@@ -535,6 +613,14 @@ export function renderJobsBoardPage(input: {
 						<select id="src-adapter" name="adapter_type">
 							${ADAPTER_TYPES.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("")}
 						</select>
+					</div>
+					<div class="field">
+						<label for="src-interval">Crawl Interval (hours)</label>
+						<input id="src-interval" type="number" inputmode="numeric" name="crawl_interval_hours" min="1" max="168" value="23" />
+					</div>
+					<div class="field">
+						<label for="src-careers-home">Public Career Page URL (optional)</label>
+						<input id="src-careers-home" type="url" name="careers_home" placeholder="https://razorpay.com/jobs/" />
 					</div>
 					<div class="field">
 						<label for="src-url">Feed / ATS / Career Page URL</label>
@@ -670,7 +756,7 @@ export function renderJobsBoardPage(input: {
 				<span class="brand-title">JobsAi</span>
 				<span class="brand-sub">
 					<span class="dot-live" aria-hidden="true"></span>
-					<span>Software &amp; DevOps · &lt; 3 Yrs Exp</span>
+					<span>Software &amp; DevOps · &lt; ${maxExpYears} Yrs Exp</span>
 				</span>
 			</div>
 		</a>
@@ -682,7 +768,7 @@ export function renderJobsBoardPage(input: {
 						</form>`
 					: ""
 			}
-			<a class="btn" href="/export.xlsx">Export .xlsx</a>
+			<a id="export-xlsx-link" class="btn" href="/export.xlsx">Export .xlsx</a>
 			<button id="menu-trigger" type="button" class="btn btn-quiet menu-trigger" popovertarget="workspace-menu" aria-expanded="false" aria-label="Workspace menu">
 				${ICON_MENU}
 				<span>Menu</span>
@@ -717,9 +803,9 @@ export function renderJobsBoardPage(input: {
 
 	<section class="metric-strip" aria-label="Job board summary">
 		<div class="metric-cell">
-			<div class="metric-head"><span>Matched Openings (&lt; 3y)</span></div>
+			<div class="metric-head"><span>Matched Openings (&lt; ${maxExpYears}y)</span></div>
 			<div class="metric-value">${metrics.totalActiveJobs}</div>
-			<div class="metric-sub">${metrics.totalActiveJobs - metrics.stretchJobs} core &middot; ${metrics.stretchJobs} stretch (1&ndash;3y)</div>
+			<div class="metric-sub">${metrics.totalActiveJobs - metrics.stretchJobs} core &middot; ${metrics.stretchJobs} stretch (${escapeHtml(stretchRangeLabel)})</div>
 		</div>
 		<div class="metric-cell">
 			<div class="metric-head"><span>India + Remote</span></div>
@@ -767,10 +853,13 @@ export function renderJobsBoardPage(input: {
 			<div class="filter-row">
 				<div class="pill-group" role="group" aria-label="Filter by region">${regionPills}</div>
 				<button id="stretch-toggle" class="filter-pill${includeStretchDefault ? " active" : ""}" type="button" aria-pressed="${includeStretchDefault}">
-					Include 1&ndash;3y Stretch
+					Include ${escapeHtml(stretchRangeLabel)} Stretch
 				</button>
 				<button id="applied-toggle" class="filter-pill" type="button" aria-pressed="false">
 					Show Applied (${metrics.appliedJobs})
+				</button>
+				<button id="saved-toggle" class="filter-pill" type="button" aria-pressed="false">
+					Saved (<span id="saved-count">0</span>)
 				</button>
 			</div>
 			<div class="filter-row">
@@ -779,8 +868,11 @@ export function renderJobsBoardPage(input: {
 					<select id="role-filter" class="filter-select">${roleOptions}</select>
 					<label for="source-filter" class="visually-hidden">Filter by source</label>
 					<select id="source-filter" class="filter-select">${sourceOptions}</select>
-					<label for="job-search" class="visually-hidden">Search jobs, companies, skills</label>
-					<input id="job-search" class="search-input" type="search" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search role, company, Go, Kubernetes, India..." />
+					<div class="search-box">
+						<label for="job-search" class="visually-hidden">Search jobs, companies, skills</label>
+						<input id="job-search" class="search-input" type="search" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search role, company, Go, Kubernetes, India..." />
+						<kbd class="kbd-hint" aria-hidden="true">/</kbd>
+					</div>
 				</div>
 			</div>
 		</search>
@@ -879,7 +971,7 @@ export function renderJobsBoardPage(input: {
 	${adminSectionHtml}
 
 	<dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
-		<h1 id="confirm-title" class="dialog-title">Confirm action</h1>
+		<h2 id="confirm-title" class="dialog-title">Confirm action</h2>
 		<p id="confirm-desc" class="dialog-body">Are you sure you want to proceed?</p>
 		<form method="dialog" class="dialog-actions">
 			<button class="btn" value="cancel" autofocus>Cancel</button>
@@ -895,7 +987,7 @@ export function renderJobsBoardPage(input: {
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
 <script>${THEME_INIT_SCRIPT}</script>
-<title>Software &amp; DevOps Jobs (&lt;3 Yrs) | JobsAi</title>
+<title>Software &amp; DevOps Jobs (&lt;${maxExpYears} Yrs) | JobsAi</title>
 <style>${BASE_STYLES}</style>
 </head>
 <body>

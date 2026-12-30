@@ -112,6 +112,8 @@ export interface AppSettingsRow {
 	encrypted_cf_api_token: string | null;
 	include_stretch_by_default: number;
 	default_region_filter: string;
+	max_exp_years: number;
+	strict_india_eligibility: number;
 	created_at: string;
 	updated_at: string;
 }

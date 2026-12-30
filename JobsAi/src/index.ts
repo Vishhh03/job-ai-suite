@@ -28,11 +28,22 @@ import { ensureSchema } from "./db/schema.ts";
 import { buildJobsExportXlsx } from "./export/xlsx.ts";
 import { syncAppliedFromEmailAi } from "./sync/emailAiSync.ts";
 import { triggerScrapeRun } from "./sync/orchestrator.ts";
-import { AdapterTypeSchema, JobStatusSchema } from "./types.ts";
+import { AdapterTypeSchema, JobStatusSchema, type JobRow } from "./types.ts";
 import { renderJobsBoardPage } from "./ui/page.ts";
 import { logError, logInfo } from "./utils/logger.ts";
 
 export { ScrapeWorkflow } from "./workflow.ts";
+
+const ALLOWED_DEFAULT_REGIONS = new Set([
+	"INDIA_REMOTE",
+	"ALL",
+	"India",
+	"Remote",
+	"Europe",
+	"APAC",
+	"US",
+	"Global",
+]);
 
 function redirectWithNotice(origin: string, type: "ok" | "err" | "warn", text: string): Response {
 	const url = new URL("/", origin);
@@ -76,6 +87,8 @@ function htmlResponse(html: string, status = 200, cacheControl = "no-store"): Re
 			"Cache-Control": cacheControl,
 			"X-Frame-Options": "DENY",
 			"X-Content-Type-Options": "nosniff",
+			"Referrer-Policy": "strict-origin-when-cross-origin",
+			"Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 		},
 	});
 }
@@ -87,6 +100,30 @@ function isSafeHttpUrl(raw: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function filterJobsBySearchParams(allJobs: JobRow[], searchParams: URLSearchParams): JobRow[] {
+	const regionParam = searchParams.get("region") || "ALL";
+	const categoryParam = searchParams.get("category") || "ALL";
+	const sourceParam = searchParams.get("sourceId") || "ALL";
+	const includeStretch = searchParams.get("includeStretch") !== "0";
+	const q = (searchParams.get("q") || "").trim().toLowerCase();
+
+	return allJobs.filter((j) => {
+		if (regionParam === "INDIA_REMOTE" && j.is_india_or_remote !== 1) return false;
+		if (regionParam !== "ALL" && regionParam !== "INDIA_REMOTE" && j.region_tag !== regionParam) {
+			return false;
+		}
+		if (!includeStretch && j.is_stretch === 1) return false;
+		if (categoryParam !== "ALL" && j.role_category !== categoryParam) return false;
+		if (sourceParam !== "ALL" && j.source_id !== sourceParam) return false;
+		if (q) {
+			const hay =
+				`${j.company} ${j.title} ${j.location} ${j.tech_stack_json} ${j.ai_summary}`.toLowerCase();
+			if (!hay.includes(q)) return false;
+		}
+		return true;
+	});
 }
 
 export default {
@@ -104,7 +141,7 @@ export default {
 
 			await ensureSchema(env.DB);
 			const dailyNeuronSoftLimit =
-				Number.parseInt(env.DAILY_NEURON_SOFT_LIMIT || "8500", 10) || 8500;
+				Number.parseInt(env.DAILY_NEURON_SOFT_LIMIT || "5500", 10) || 5500;
 			const dailyBrowserMsSoftLimit =
 				Number.parseInt(env.DAILY_BROWSER_MS_SOFT_LIMIT || "480000", 10) || 480_000;
 			const authConfig = getAuthConfigStatus(env);
@@ -176,6 +213,7 @@ export default {
 				const notice = parseNotice(url);
 				const todayUtc = new Date().toISOString().slice(0, 10);
 				const settings = await getOrCreateSettings(env.DB);
+				const excludeUs = settings.strict_india_eligibility !== 0;
 				let cfConfigSource: "env" | "settings" | null = null;
 				if (session) {
 					const [cfConfig] = await Promise.all([
@@ -187,8 +225,8 @@ export default {
 				}
 
 				const [metrics, jobs, sources, recentRuns] = await Promise.all([
-					getDashboardMetrics(env.DB, todayUtc),
-					listJobs(env.DB, { includeApplied: true }),
+					getDashboardMetrics(env.DB, todayUtc, { excludeUs }),
+					listJobs(env.DB, { includeApplied: true, excludeUs }),
 					listSources(env.DB, !session),
 					session ? listRecentScrapeRuns(env.DB, 8) : Promise.resolve([]),
 				]);
@@ -217,33 +255,12 @@ export default {
 			}
 
 			if (url.pathname === "/api/jobs" && request.method === "GET") {
-				const regionParam = url.searchParams.get("region") || "ALL";
-				const categoryParam = url.searchParams.get("category") || "ALL";
-				const sourceParam = url.searchParams.get("sourceId") || "ALL";
-				const includeStretch = url.searchParams.get("includeStretch") !== "0";
+				const settings = await getOrCreateSettings(env.DB);
+				const excludeUs = settings.strict_india_eligibility !== 0;
 				const includeApplied = url.searchParams.get("includeApplied") === "1";
-				const q = (url.searchParams.get("q") || "").trim().toLowerCase();
 
-				const allJobs = await listJobs(env.DB, { includeApplied });
-				const filtered = allJobs.filter((j) => {
-					if (regionParam === "INDIA_REMOTE" && j.is_india_or_remote !== 1) return false;
-					if (
-						regionParam !== "ALL" &&
-						regionParam !== "INDIA_REMOTE" &&
-						j.region_tag !== regionParam
-					) {
-						return false;
-					}
-					if (!includeStretch && j.is_stretch === 1) return false;
-					if (categoryParam !== "ALL" && j.role_category !== categoryParam) return false;
-					if (sourceParam !== "ALL" && j.source_id !== sourceParam) return false;
-					if (q) {
-						const hay =
-							`${j.company} ${j.title} ${j.location} ${j.tech_stack_json} ${j.ai_summary}`.toLowerCase();
-						if (!hay.includes(q)) return false;
-					}
-					return true;
-				});
+				const allJobs = await listJobs(env.DB, { includeApplied, excludeUs });
+				const filtered = filterJobsBySearchParams(allJobs, url.searchParams);
 
 				return Response.json({
 					count: filtered.length,
@@ -274,8 +291,11 @@ export default {
 			}
 
 			if (url.pathname === "/export.xlsx" && request.method === "GET") {
+				const settings = await getOrCreateSettings(env.DB);
+				const excludeUs = settings.strict_india_eligibility !== 0;
 				const includeApplied = url.searchParams.get("includeApplied") === "1";
-				const jobs = await listJobs(env.DB, { includeApplied });
+				const allJobs = await listJobs(env.DB, { includeApplied, excludeUs });
+				const jobs = filterJobsBySearchParams(allJobs, url.searchParams);
 				const bytes = buildJobsExportXlsx(jobs);
 				const filename = `jobsai-openings-${new Date().toISOString().slice(0, 10)}.xlsx`;
 				return new Response(new Uint8Array(bytes), {
@@ -303,9 +323,10 @@ export default {
 			if (url.pathname === "/api/admin/status" && request.method === "GET") {
 				const todayUtc = new Date().toISOString().slice(0, 10);
 				const settings = await getOrCreateSettings(env.DB);
+				const excludeUs = settings.strict_india_eligibility !== 0;
 				await reconcileActualNeurons(env, settings, todayUtc);
 				const [metrics, runs] = await Promise.all([
-					getDashboardMetrics(env.DB, todayUtc),
+					getDashboardMetrics(env.DB, todayUtc, { excludeUs }),
 					listRecentScrapeRuns(env.DB, 5),
 				]);
 				return Response.json({
@@ -314,6 +335,10 @@ export default {
 					lastRunStatus: settings.last_run_status,
 					lastRunError: settings.last_run_error,
 					activeWorkflowId: settings.active_workflow_id,
+					maxExpYears: settings.max_exp_years ?? 3,
+					strictIndiaEligibility: settings.strict_india_eligibility !== 0,
+					defaultRegionFilter: settings.default_region_filter,
+					includeStretchByDefault: settings.include_stretch_by_default !== 0,
 					metrics,
 					recentRuns: runs,
 				});
@@ -361,6 +386,8 @@ export default {
 				const company = getFormText(form, "company").trim() || null;
 				const adapterParsed = AdapterTypeSchema.safeParse(getFormText(form, "adapter_type").trim());
 				const sourceUrl = getFormText(form, "source_url").trim();
+				const careersHome = getFormText(form, "careers_home").trim();
+				const rawIntervalHours = Number.parseInt(getFormText(form, "crawl_interval_hours"), 10);
 
 				if (!name || !adapterParsed.success || !isSafeHttpUrl(sourceUrl)) {
 					return redirectWithNotice(
@@ -369,6 +396,14 @@ export default {
 						"Provide a valid source name, adapter type, and http/https URL.",
 					);
 				}
+				if (careersHome && !isSafeHttpUrl(careersHome)) {
+					return redirectWithNotice(url.origin, "err", "Career Page URL must be http/https.");
+				}
+
+				const crawlIntervalMinutes = Number.isFinite(rawIntervalHours)
+					? Math.max(60, Math.min(10080, rawIntervalHours * 60))
+					: 1380;
+				const configJson = careersHome ? JSON.stringify({ careersHome }) : null;
 
 				const id = `custom_${crypto.randomUUID().slice(0, 10)}`;
 				await createSource(env.DB, {
@@ -377,7 +412,8 @@ export default {
 					company,
 					adapter_type: adapterParsed.data,
 					source_url: sourceUrl,
-					config_json: null,
+					config_json: configJson,
+					crawl_interval_minutes: crawlIntervalMinutes,
 				});
 				return redirectWithNotice(url.origin, "ok", `Added source "${name}".`);
 			}
@@ -430,6 +466,32 @@ export default {
 				const form = await request.formData();
 				const action = getFormText(form, "action", "save");
 
+				if (action === "save_preferences") {
+					const rawMaxExp = Number.parseInt(getFormText(form, "max_exp_years", "3"), 10);
+					const maxExpYears = Number.isFinite(rawMaxExp)
+						? Math.max(1, Math.min(15, rawMaxExp))
+						: 3;
+					const strictIndia = getFormText(form, "strict_india_eligibility", "1") !== "0" ? 1 : 0;
+					const rawDefaultRegion = getFormText(form, "default_region_filter", "INDIA_REMOTE").trim();
+					const defaultRegionFilter = ALLOWED_DEFAULT_REGIONS.has(rawDefaultRegion)
+						? rawDefaultRegion
+						: "INDIA_REMOTE";
+					const includeStretch =
+						getFormText(form, "include_stretch_by_default", "1") !== "0" ? 1 : 0;
+
+					await updateSettings(env.DB, {
+						max_exp_years: maxExpYears,
+						strict_india_eligibility: strictIndia,
+						default_region_filter: defaultRegionFilter,
+						include_stretch_by_default: includeStretch,
+					});
+					return redirectWithNotice(
+						url.origin,
+						"ok",
+						`Saved candidate profile (< ${maxExpYears} yrs, ${strictIndia ? "India + Eligible Remote" : "All Regions"}, default view: ${defaultRegionFilter}).`,
+					);
+				}
+
 				if (action === "save_cf_token") {
 					const rawToken = getFormText(form, "cf_api_token").trim();
 					const accountId =
@@ -444,19 +506,32 @@ export default {
 							"Enter both Cloudflare Account ID and Account Analytics Read token.",
 						);
 					}
-					const todayUtc = new Date().toISOString().slice(0, 10);
-					const snapshot = await fetchActualCloudflareNeurons(accountId, rawToken, todayUtc);
-					const encrypted = await encryptSecretValue(rawToken, env.SESSION_SECRET);
-					await updateSettings(env.DB, {
-						cf_account_id: accountId,
-						encrypted_cf_api_token: encrypted,
-					});
-					await upsertActualNeuronUsage(env.DB, todayUtc, snapshot.totalNeurons, snapshot.syncedAt);
-					return redirectWithNotice(
-						url.origin,
-						"ok",
-						`Cloudflare Analytics connected (${snapshot.totalNeurons.toFixed(1)} Neurons today).`,
-					);
+					try {
+						const todayUtc = new Date().toISOString().slice(0, 10);
+						const snapshot = await fetchActualCloudflareNeurons(accountId, rawToken, todayUtc);
+						const encrypted = await encryptSecretValue(rawToken, env.SESSION_SECRET);
+						await updateSettings(env.DB, {
+							cf_account_id: accountId,
+							encrypted_cf_api_token: encrypted,
+						});
+						await upsertActualNeuronUsage(
+							env.DB,
+							todayUtc,
+							snapshot.totalNeurons,
+							snapshot.syncedAt,
+						);
+						return redirectWithNotice(
+							url.origin,
+							"ok",
+							`Cloudflare Analytics connected (${snapshot.totalNeurons.toFixed(1)} Neurons today).`,
+						);
+					} catch (cfErr) {
+						return redirectWithNotice(
+							url.origin,
+							"err",
+							`Cloudflare token check failed: ${cfErr instanceof Error ? cfErr.message : String(cfErr)}`,
+						);
+					}
 				}
 
 				if (action === "refresh_cf_neurons") {
@@ -491,10 +566,7 @@ export default {
 				method: request.method,
 				path: url.pathname,
 			});
-			return Response.json(
-				{ error: error instanceof Error ? error.message : "Internal server error" },
-				{ status: 500 },
-			);
+			return Response.json({ error: "Internal server error" }, { status: 500 });
 		}
 	},
 

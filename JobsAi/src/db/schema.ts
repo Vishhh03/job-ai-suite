@@ -8,6 +8,11 @@ function splitSqlStatements(sql: string): string[] {
 		.filter((s) => s.length > 0);
 }
 
+async function getColumnNames(db: D1Database, table: string): Promise<Set<string>> {
+	const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+	return new Set(info.results.map((row) => row.name));
+}
+
 export async function ensureSchema(db: D1Database): Promise<void> {
 	const existing = await db
 		.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'daily_usage' LIMIT 1")
@@ -16,6 +21,39 @@ export async function ensureSchema(db: D1Database): Promise<void> {
 	if (!existing) {
 		const statements = splitSqlStatements(initSql);
 		await db.batch(statements.map((stmt) => db.prepare(stmt)));
+	}
+
+	const [settingsCols, usageCols] = await Promise.all([
+		getColumnNames(db, "app_settings"),
+		getColumnNames(db, "daily_usage"),
+	]);
+
+	const alterStatements: string[] = [];
+	if (!settingsCols.has("cf_account_id")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN cf_account_id TEXT");
+	}
+	if (!settingsCols.has("encrypted_cf_api_token")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN encrypted_cf_api_token TEXT");
+	}
+	if (!settingsCols.has("max_exp_years")) {
+		alterStatements.push(
+			"ALTER TABLE app_settings ADD COLUMN max_exp_years INTEGER NOT NULL DEFAULT 3",
+		);
+	}
+	if (!settingsCols.has("strict_india_eligibility")) {
+		alterStatements.push(
+			"ALTER TABLE app_settings ADD COLUMN strict_india_eligibility INTEGER NOT NULL DEFAULT 1",
+		);
+	}
+	if (!usageCols.has("actual_neurons")) {
+		alterStatements.push("ALTER TABLE daily_usage ADD COLUMN actual_neurons REAL");
+	}
+	if (!usageCols.has("actual_synced_at")) {
+		alterStatements.push("ALTER TABLE daily_usage ADD COLUMN actual_synced_at TEXT");
+	}
+
+	if (alterStatements.length > 0) {
+		await db.batch(alterStatements.map((stmt) => db.prepare(stmt)));
 	}
 
 	const now = new Date().toISOString();

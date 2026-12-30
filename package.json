@@ -1,0 +1,23 @@
+{
+	"name": "job-ai-suite",
+	"private": true,
+	"description": "Monorepo for EmailAi (Gmail Job Application Tracker) and JobsAi (Early-Career Job Scraper) on Cloudflare Workers",
+	"scripts": {
+		"install:all": "npm --prefix EmailAi install && npm --prefix JobsAi install",
+		"dev:emailai": "npm --prefix EmailAi run dev",
+		"dev:jobsai": "npm --prefix JobsAi run dev",
+		"check": "npm run check:emailai && npm run check:jobsai",
+		"check:emailai": "npm --prefix EmailAi run check",
+		"check:jobsai": "npm --prefix JobsAi run check",
+		"test": "npm run test:emailai && npm run test:jobsai",
+		"test:emailai": "npm --prefix EmailAi test -- --run",
+		"test:jobsai": "npm --prefix JobsAi test -- --run",
+		"build": "npm run build:emailai && npm run build:jobsai",
+		"build:emailai": "npm --prefix EmailAi run build",
+		"build:jobsai": "npm --prefix JobsAi run build",
+		"format": "npm --prefix EmailAi run format && npm --prefix JobsAi run format"
+	},
+	"engines": {
+		"node": "^22.23.0 || ^24.22.0 || ^26.12.0"
+	}
+}

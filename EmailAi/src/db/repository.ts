@@ -57,6 +57,9 @@ export interface SettingsPatch {
 	sync_started_at?: string | null;
 	cf_account_id?: string | null;
 	encrypted_cf_api_token?: string | null;
+	gmail_account_index?: number;
+	confidence_threshold?: number;
+	ignored_senders?: string | null;
 }
 
 const ALLOWED_SETTINGS_KEYS: ReadonlyArray<keyof SettingsPatch> = [
@@ -76,6 +79,9 @@ const ALLOWED_SETTINGS_KEYS: ReadonlyArray<keyof SettingsPatch> = [
 	"sync_started_at",
 	"cf_account_id",
 	"encrypted_cf_api_token",
+	"gmail_account_index",
+	"confidence_threshold",
+	"ignored_senders",
 ];
 
 export async function updateSettings(db: D1Database, patch: SettingsPatch): Promise<void> {
@@ -358,20 +364,28 @@ export async function deleteApplicationAndMarkNotJob(db: D1Database, id: string)
 	return true;
 }
 
+export type InsertApplicationInput = Omit<
+	ApplicationRow,
+	"created_at" | "updated_at" | "sheet_row_dirty" | "user_notes"
+> & {
+	user_notes?: string | null;
+};
+
 export async function insertApplication(
 	db: D1Database,
-	app: Omit<ApplicationRow, "created_at" | "updated_at" | "sheet_row_dirty">,
+	app: InsertApplicationInput,
 ): Promise<ApplicationRow> {
 	const now = new Date().toISOString();
+	const userNotes = app.user_notes ?? null;
 	await db
 		.prepare(
 			`INSERT INTO applications (
 				id, company, normalized_company, role, normalized_role,
 				status, applied_date, last_updated, last_email_at,
-				source_ats, location, contact, ai_summary,
+				source_ats, location, contact, ai_summary, user_notes,
 				gmail_thread_id, gmail_link, confidence, sheet_row_dirty,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
 		)
 		.bind(
 			app.id,
@@ -387,6 +401,7 @@ export async function insertApplication(
 			app.location,
 			app.contact,
 			app.ai_summary,
+			userNotes,
 			app.gmail_thread_id,
 			app.gmail_link,
 			app.confidence,
@@ -397,6 +412,7 @@ export async function insertApplication(
 
 	return {
 		...app,
+		user_notes: userNotes,
 		sheet_row_dirty: 1,
 		created_at: now,
 		updated_at: now,
@@ -425,6 +441,7 @@ export async function updateApplication(
 		"location",
 		"contact",
 		"ai_summary",
+		"user_notes",
 		"gmail_thread_id",
 		"gmail_link",
 		"confidence",
@@ -441,6 +458,18 @@ export async function updateApplication(
 	await db
 		.prepare(`UPDATE applications SET ${assignments.join(", ")} WHERE id = ?`)
 		.bind(...values)
+		.run();
+}
+
+export async function saveApplicationNotesFromSheet(
+	db: D1Database,
+	id: string,
+	userNotes: string | null,
+): Promise<void> {
+	const now = new Date().toISOString();
+	await db
+		.prepare("UPDATE applications SET user_notes = ?, updated_at = ? WHERE id = ?")
+		.bind(userNotes, now, id)
 		.run();
 }
 

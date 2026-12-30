@@ -175,11 +175,58 @@ function domainMatches(domain: string, list: string[]): boolean {
 	return list.some((entry) => domain === entry || domain.endsWith(`.${entry}`));
 }
 
-export function prefilterGmailMessage(msg: ParsedGmailMessage): PrefilterResult {
+export interface PrefilterOptions {
+	ignoredSenders?: string | null;
+}
+
+export function parseIgnoredSenderRules(raw: string | null | undefined): {
+	emails: Set<string>;
+	domains: string[];
+} {
+	const emails = new Set<string>();
+	const domains: string[] = [];
+	if (!raw) {
+		return { emails, domains };
+	}
+	for (const token of raw.split(/[\n,;]+/)) {
+		const cleaned = token.trim().toLowerCase();
+		if (!cleaned) continue;
+		if (cleaned.includes("@") && !cleaned.startsWith("@")) {
+			emails.add(cleaned);
+		} else {
+			const domain = cleaned.replace(/^@+/, "").replace(/^\.+/, "");
+			if (domain.includes(".")) {
+				domains.push(domain);
+			}
+		}
+	}
+	return { emails, domains };
+}
+
+export function prefilterGmailMessage(
+	msg: ParsedGmailMessage,
+	options?: PrefilterOptions,
+): PrefilterResult {
 	const bodyPreview = msg.bodyText.slice(0, 2200);
 	const combinedText = `${msg.subject}\n${bodyPreview}\n${msg.attachmentNames.join(" ")}`;
 	const fromEmail = extractEmailAddress(msg.from);
 	const fromDomain = fromEmail.split("@")[1] ?? "";
+
+	if (options?.ignoredSenders) {
+		const customRules = parseIgnoredSenderRules(options.ignoredSenders);
+		const targetEmail = msg.direction === "sent" ? extractEmailAddress(msg.to) : fromEmail;
+		const targetDomain = targetEmail.split("@")[1] ?? "";
+		if (
+			(targetEmail && customRules.emails.has(targetEmail)) ||
+			(targetDomain && domainMatches(targetDomain, customRules.domains))
+		) {
+			return {
+				processWithAi: false,
+				skipDisposition: "prefilter_skipped",
+				reason: "Matched custom ignored sender or domain rule",
+			};
+		}
+	}
 
 	if (msg.direction === "sent") {
 		if (matchesAny(combinedText, SENT_APPLICATION_SIGNALS)) {

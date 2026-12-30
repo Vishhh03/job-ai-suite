@@ -2,7 +2,7 @@ export const BASE_STYLES = `
 @layer reset, tokens, base, components, utilities;
 
 @layer reset {
-	:where(html, body, main, header, nav, section, article, aside, footer, div, dl, dt, dd, ul, ol, li, h1, h2, h3, p, a, span, code, pre, time, progress, details, summary, form, fieldset, legend, label, input, select, button, table, caption, thead, tbody, tr, th, td, dialog, search) {
+	:where(html, body, main, header, nav, section, article, aside, footer, div, dl, dt, dd, ul, ol, li, h1, h2, h3, p, a, span, code, pre, time, progress, details, summary, form, fieldset, legend, label, input, select, textarea, button, table, caption, thead, tbody, tr, th, td, dialog, search, kbd) {
 		box-sizing: border-box;
 	}
 
@@ -19,7 +19,7 @@ export const BASE_STYLES = `
 		padding-inline-start: 1.25rem;
 	}
 
-	:where(button, input, select) {
+	:where(button, input, select, textarea) {
 		font: inherit;
 		color: inherit;
 	}
@@ -280,9 +280,13 @@ export const BASE_STYLES = `
 		overflow-wrap: break-word;
 	}
 
-	:where(a:any-link, button, input, select, summary, [tabindex="0"]):focus-visible {
+	:where(a:any-link, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
 		outline: 2px solid var(--focus-ring);
 		outline-offset: 2px;
+	}
+
+	:where(#main-content, #settings-section, #apps-heading) {
+		scroll-margin-block-start: 4.75rem;
 	}
 
 	label {
@@ -293,7 +297,8 @@ export const BASE_STYLES = `
 	}
 
 	input,
-	select {
+	select,
+	textarea {
 		font-size: max(1rem, 1em);
 		line-height: 1.3;
 		min-block-size: 2.5rem;
@@ -306,13 +311,20 @@ export const BASE_STYLES = `
 		transition: border-color 0.14s ease;
 	}
 
-	input::placeholder {
+	textarea {
+		line-height: 1.45;
+		resize: vertical;
+	}
+
+	input::placeholder,
+	textarea::placeholder {
 		color: var(--muted);
 		opacity: 1;
 	}
 
 	input:user-invalid,
-	select:user-invalid {
+	select:user-invalid,
+	textarea:user-invalid {
 		border-color: var(--err-fg);
 	}
 
@@ -709,6 +721,29 @@ export const BASE_STYLES = `
 	.alert-body {
 		color: var(--text);
 		min-inline-size: 0;
+		flex: 1 1 auto;
+	}
+
+	.alert-close {
+		flex-shrink: 0;
+		display: inline-grid;
+		place-items: center;
+		inline-size: 1.65rem;
+		block-size: 1.65rem;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: currentColor;
+		font-size: 1.15rem;
+		line-height: 1;
+		cursor: pointer;
+		opacity: 0.75;
+	}
+
+	.alert-close:hover {
+		opacity: 1;
+		background-color: var(--surface-subtle);
 	}
 
 	.metric-strip {
@@ -826,7 +861,7 @@ export const BASE_STYLES = `
 
 	.panel-review {
 		border-color: var(--warn-border);
-		border-inline-start-width: 4px;
+		background-color: color-mix(in oklab, var(--surface) 95%, var(--warn-bg));
 	}
 
 	.panel-header {
@@ -959,7 +994,7 @@ export const BASE_STYLES = `
 		min-inline-size: 0;
 	}
 
-	.field :where(input, select) {
+	.field :where(input, select, textarea) {
 		min-inline-size: 0;
 		inline-size: 100%;
 	}
@@ -1029,11 +1064,37 @@ export const BASE_STYLES = `
 	}
 
 	.search-box {
+		position: relative;
 		inline-size: min(21rem, 100%);
 	}
 
 	.search-input {
 		inline-size: 100%;
+		padding-inline-end: 2.2rem;
+	}
+
+	.kbd-hint {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-end: 0.55rem;
+		transform: translateY(-50%);
+		display: inline-grid;
+		place-items: center;
+		min-inline-size: 1.3rem;
+		block-size: 1.3rem;
+		padding-inline: 0.3rem;
+		border-radius: 0.25rem;
+		border: 1px solid var(--border);
+		background-color: var(--surface-subtle);
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.72rem;
+		line-height: 1;
+		pointer-events: none;
+	}
+
+	.search-input:focus + .kbd-hint {
+		opacity: 0;
 	}
 
 	.table-wrap {
@@ -1194,6 +1255,19 @@ export const BASE_STYLES = `
 		overflow: clip;
 	}
 
+	.note-sub {
+		font-size: 0.78rem;
+		color: var(--text);
+		max-inline-size: 36ch;
+		margin-block-start: 0.28rem;
+		padding-block: 0.16rem;
+		padding-inline: 0.45rem;
+		border-radius: var(--radius-sm);
+		background-color: var(--surface-subtle);
+		border: 1px solid var(--border);
+		overflow-wrap: break-word;
+	}
+
 	.num {
 		font-family: var(--font-mono);
 		font-size: 0.8rem;
@@ -1345,6 +1419,23 @@ export const BASE_STYLES = `
 		background-color: var(--surface);
 		color: var(--text);
 		box-shadow: var(--shadow-dialog);
+	}
+
+	dialog.dialog-wide {
+		inline-size: min(36rem, calc(100dvw - 2rem));
+	}
+
+	.dialog-form {
+		display: flex;
+		flex-direction: column;
+		gap: 0.85rem;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.btn:active:not(:disabled),
+		.filter-pill:active:not(:disabled) {
+			transform: scale(0.98);
+		}
 	}
 
 	dialog:modal {

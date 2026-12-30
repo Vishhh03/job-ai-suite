@@ -146,10 +146,19 @@ export function inferDirection(
 	return "inbox";
 }
 
+export function buildGmailThreadLink(threadId: string, gmailAccountIndex = 0): string {
+	const safeIndex =
+		Number.isFinite(gmailAccountIndex) && gmailAccountIndex >= 0 && gmailAccountIndex <= 9
+			? Math.floor(gmailAccountIndex)
+			: 0;
+	return `https://mail.google.com/mail/u/${safeIndex}/#all/${encodeURIComponent(threadId)}`;
+}
+
 export function parseGmailMessage(
 	raw: GmailRawMessage,
 	ownerEmail: string | null,
 	maxBodyChars = 4500,
+	gmailAccountIndex = 0,
 ): ParsedGmailMessage {
 	const headers = raw.payload?.headers;
 	const from = getHeaderValue(headers, "From") ?? "";
@@ -193,6 +202,6 @@ export function parseGmailMessage(
 		attachmentNames,
 		snippet: (raw.snippet ?? "").trim(),
 		bodyText,
-		gmailLink: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(raw.threadId)}`,
+		gmailLink: buildGmailThreadLink(raw.threadId, gmailAccountIndex),
 	};
 }

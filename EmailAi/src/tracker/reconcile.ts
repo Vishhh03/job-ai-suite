@@ -214,10 +214,15 @@ async function createNeedsReview(
 	};
 }
 
+export interface ReconcileOptions {
+	confidenceThreshold?: number;
+}
+
 export async function applyExtractionToTracker(
 	db: D1Database,
 	msg: ParsedGmailMessage,
 	extraction: AiExtraction,
+	options?: ReconcileOptions,
 ): Promise<ReconcileOutcome> {
 	if (extraction.category === "not_job_related") {
 		return { disposition: "not_job", applicationId: null, reviewId: null };
@@ -234,13 +239,18 @@ export async function applyExtractionToTracker(
 		return { disposition: "not_job", applicationId: null, reviewId: null };
 	}
 
-	if (extraction.confidence < CONFIDENCE_THRESHOLD) {
+	const rawThreshold = options?.confidenceThreshold ?? CONFIDENCE_THRESHOLD;
+	const threshold = Number.isFinite(rawThreshold)
+		? Math.max(0.5, Math.min(0.98, rawThreshold))
+		: CONFIDENCE_THRESHOLD;
+
+	if (extraction.confidence < threshold) {
 		return createNeedsReview(
 			db,
 			msg,
 			extraction,
 			extraction.uncertainty_reason ||
-				`Low AI confidence (${Math.round(extraction.confidence * 100)}%)`,
+				`Low AI confidence (${Math.round(extraction.confidence * 100)}% < ${Math.round(threshold * 100)}%)`,
 			targetStatus,
 		);
 	}
@@ -426,4 +436,74 @@ export async function approveNeedsReviewItem(
 
 	await resolveNeedsReview(db, reviewId, "approved", applicationId);
 	return { applicationId };
+}
+
+export async function createOrUpdateManualApplication(
+	db: D1Database,
+	input: {
+		company: string;
+		role: string;
+		status: ApplicationStatus;
+		appliedDate?: string | null;
+		sourceAts?: string | null;
+		location?: string | null;
+		contact?: string | null;
+		summary?: string | null;
+		userNotes?: string | null;
+	},
+): Promise<{ applicationId: string; updatedExisting: boolean }> {
+	const company = input.company.trim();
+	const role = input.role.trim();
+	const normCompany = normalizeCompany(company);
+	const normRole = normalizeRole(role);
+	const nowIso = new Date().toISOString();
+	const todayYmd = nowIso.slice(0, 10);
+	const appliedYmd =
+		input.appliedDate && /^\d{4}-\d{2}-\d{2}$/.test(input.appliedDate.trim())
+			? input.appliedDate.trim()
+			: todayYmd;
+
+	const existing = await findApplicationByCompanyAndRole(db, normCompany, normRole);
+	if (existing) {
+		await updateApplication(db, existing.id, {
+			company,
+			normalized_company: normCompany,
+			role,
+			normalized_role: normRole,
+			status: input.status,
+			applied_date: appliedYmd < existing.applied_date ? appliedYmd : existing.applied_date,
+			last_updated: todayYmd,
+			last_email_at: nowIso,
+			source_ats: input.sourceAts?.trim() || existing.source_ats,
+			location: input.location?.trim() || existing.location,
+			contact: input.contact?.trim() || existing.contact,
+			ai_summary: input.summary?.trim() || existing.ai_summary,
+			user_notes:
+				input.userNotes !== undefined ? input.userNotes.trim() || null : existing.user_notes,
+			confidence: 1.0,
+		});
+		return { applicationId: existing.id, updatedExisting: true };
+	}
+
+	const appId = generateShortId("app");
+	await insertApplication(db, {
+		id: appId,
+		company,
+		normalized_company: normCompany,
+		role,
+		normalized_role: normRole,
+		status: input.status,
+		applied_date: appliedYmd,
+		last_updated: todayYmd,
+		last_email_at: nowIso,
+		source_ats: input.sourceAts?.trim() || "Manual Entry",
+		location: input.location?.trim() || null,
+		contact: input.contact?.trim() || null,
+		ai_summary: input.summary?.trim() || null,
+		user_notes: input.userNotes?.trim() || null,
+		gmail_thread_id: null,
+		gmail_link: null,
+		confidence: 1.0,
+	});
+	return { applicationId: appId, updatedExisting: false };
 }

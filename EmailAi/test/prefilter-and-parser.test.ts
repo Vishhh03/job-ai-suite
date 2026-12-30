@@ -55,6 +55,12 @@ describe("Gmail MIME parser", () => {
 		expect(parsed.bodyText).toContain("Senior Engineer role & portfolio.");
 		expect(parsed.subject).toBe("Application: Senior Engineer — Acme");
 		expect(parsed.gmailLink).toBe("https://mail.google.com/mail/u/0/#all/thr_1");
+
+		const parsedSlot2 = parseGmailMessage(raw, "applicant@gmail.com", 4500, 2);
+		expect(parsedSlot2.gmailLink).toBe("https://mail.google.com/mail/u/2/#all/thr_1");
+		expect(
+			prefilterGmailMessage(parsedSlot2, { ignoredSenders: "careers@acme.dev" }).processWithAi,
+		).toBe(false);
 	});
 });
 

@@ -16,10 +16,12 @@ A personal Cloudflare Workers + Workers AI ("Neurons") assistant that reads your
 - **Deduplication & Stage Guards:**
   - Matches updates across Gmail threads by `threadId` or normalized `Company + Role`, advancing stages (`Applied` → `Assessment` → `Interviewing` → `Offer` / `Rejected` / `Withdrawn`) without downgrading from out-of-order emails.
   - Routes ambiguous or low-confidence detections to a **`Needs Review`** sheet tab and inline review queue.
-- **Hybrid Google Sheets Sync & `.xlsx` Download:**
+- **Hybrid Google Sheets Sync, Manual Entry & `.xlsx` Download:**
   - Auto-creates a formatted `"Job Applications Tracker (EmailAi)"` Google Sheet (or connects an existing Sheet URL/ID).
-  - Updates AI-tracked columns in-place by Application ID while leaving **`User Notes`** untouched.
-  - Generates a two-tab OOXML `.xlsx` file (`Applications` and `Needs Review`) via `/export.xlsx`.
+  - Log portal/referral applications manually or edit stage, location, and **`User Notes`** inline from the web dashboard — synced two-way with Google Sheets and included in `.xlsx` exports.
+  - Generates a two-tab OOXML `.xlsx` file (`Applications` and `Needs Review`) via `/export.xlsx` (supporting active status & search filters).
+- **Inbox & AI Customization:**
+  - Configure the AI auto-log confidence threshold (`0.50`–`0.95`), Gmail browser account slot (`u/0`–`u/9`), and custom `0`-Neuron ignored sender/domain rules directly from Settings.
 
 ---
 

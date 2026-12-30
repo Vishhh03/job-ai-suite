@@ -1,26 +1,86 @@
 # Job AI Suite
 
-A monorepo containing two personal **Cloudflare Workers + D1 + Workers AI** applications for tracking and discovering software engineering jobs:
+A Cloudflare-native monorepo containing two **Cloudflare Workers + D1 + Workers AI** applications for discovering software engineering roles and tracking every application end-to-end on the **Cloudflare Workers Free Plan**:
 
-| Project | Description |
-| --- | --- |
-| [`EmailAi/`](./EmailAi) | Gmail Job Application AI Assistant — reads Inbox & Sent mail, extracts applications and stage updates into Cloudflare D1, syncs live to Google Sheets, and exports `.xlsx`. |
-| [`JobsAi/`](./JobsAi) | Early-Career Software & DevOps Job Scraper — crawls curated career/ATS boards with Cloudflare Workflows, filters with a tiered Workers AI pipeline, and integrates with `EmailAi`'s D1 database. |
+| Application | Purpose | Core Stack |
+| --- | --- | --- |
+| [`EmailAi/`](./EmailAi) | **Gmail Job Application AI Assistant** — scans `Inbox` & `Sent` mail, drops newsletters/alerts at `0` Neurons, extracts job applications & stage progressions into **D1**, syncs live to **Google Sheets** (preserving `User Notes`), and exports `.xlsx`. | Workers, D1, Workers AI, Cron (`*/15 * * * *`), Google OAuth 2.0 + Gmail & Sheets APIs |
+| [`JobsAi/`](./JobsAi) | **Early-Career Software & DevOps Scraper** — crawls 17+ curated ATS & remote boards via **Cloudflare Workflows**, runs a 4-stage AI screening funnel, and auto-marks applied jobs from `EmailAi`'s D1 database. | Workers, Workflows, D1, Workers AI, Browser Rendering, Cron (`0 3 * * *`) |
 
-## Getting Started
+---
 
-Each project is self-contained with its own `package.json`, `cloudflare.config.ts`, `migrations/`, and `README.md`.
+## Architecture Overview
 
-```bash
-# EmailAi
-cd EmailAi
-npm install
-npm run dev
+```mermaid
+flowchart LR
+  subgraph Discovery["JobsAi (Job Discovery)"]
+    ATS["17+ ATS & Job Feeds\n(Ashby, Greenhouse, Lever, RSS, SPA)"] --> WF["Cloudflare Workflow\n(ScrapeWorkflow)"]
+    WF --> PF1["0-Neuron Hash &\nRegex Pre-filter"]
+    PF1 --> GATE["Stage 2: Granite Micro\nDecision Gate"]
+    GATE --> EXT["Stage 3: Llama 4 Scout\nSmart Extractor"]
+    EXT --> JDB[("JobsAi D1\n(jobsai-db)")]
+  end
 
-# JobsAi
-cd JobsAi
-npm install
-npm run dev
+  subgraph Tracking["EmailAi (Application Tracker)"]
+    GM["Gmail API\n(Inbox + Sent)"] --> PF2["0-Neuron Digest &\nClickbait Filter"]
+    PF2 --> EAI["Llama 4 Scout\nStructured Extractor"]
+    EAI --> EDB[("EmailAi D1\n(emailai-db)")]
+    EDB <--> GS["Google Sheets\n(Preserves User Notes)"]
+  end
+
+  EDB -. "Read-only EMAILAI_DB binding\nAuto-marks Applied roles" .-> JDB
 ```
 
-See [`EmailAi/README.md`](./EmailAi/README.md) and [`JobsAi/README.md`](./JobsAi/README.md) for OAuth setup, configuration, and deployment instructions.
+---
+
+## Prerequisites
+
+- **Node.js** `^22.23.0 || ^24.22.0 || ^26.12.0`
+- **Cloudflare account** (Workers Free plan supported; daily Neuron & Browser Rendering soft caps built in)
+- **Google Cloud project** with OAuth 2.0 Web Client credentials:
+  - `EmailAi` uses `openid`, `email`, `gmail.readonly`, and `spreadsheets` scopes.
+  - `JobsAi` uses `openid` and `email` scopes solely to gate the Admin panel (public board requires no sign-in).
+
+---
+
+## Quick Start
+
+Install dependencies for both Workers from the repository root:
+
+```bash
+npm run install:all
+```
+
+Run checks, `workerd` integration tests, and production builds across the suite:
+
+```bash
+npm run check   # Generate Cloudflare Worker types + format/lint/typecheck both apps
+npm test        # Run Vitest suites inside workerd for EmailAi and JobsAi
+npm run build   # Build production Worker bundles for EmailAi and JobsAi
+```
+
+Start either application locally:
+
+```bash
+# Start EmailAi locally (copy EmailAi/.dev.vars.example -> EmailAi/.dev.vars first)
+npm run dev:emailai
+
+# Start JobsAi locally (copy JobsAi/.dev.vars.example -> JobsAi/.dev.vars first)
+npm run dev:jobsai
+```
+
+---
+
+## Cross-App D1 Integration (`EMAILAI_DB`)
+
+`JobsAi` binds read-only to `EmailAi`'s D1 database (`emailai-db`) so roles you apply to in Gmail are automatically marked **`Applied`** on the `JobsAi` board:
+
+1. Deploy `EmailAi` first so `emailai-db` exists in your Cloudflare account (see [`EmailAi/README.md`](./EmailAi/README.md)).
+2. Deploy `JobsAi` to the same Cloudflare account — `cloudflare.config.ts` binds to `emailai-db` by name automatically, or you can pin an explicit UUID via `EMAILAI_D1_ID` (see [`JobsAi/README.md`](./JobsAi/README.md)).
+
+---
+
+## Project Documentation
+
+- **[`EmailAi/README.md`](./EmailAi/README.md)** — Google Cloud OAuth setup, Gmail backfill & 15-minute cron sync, Google Sheets hybrid sync, Neuron budget guardrails, and deployment overrides.
+- **[`JobsAi/README.md`](./JobsAi/README.md)** — 4-stage AI screening pipeline, supported ATS/feed adapters, Cloudflare Workflows batching, profile customization, and deployment guide.

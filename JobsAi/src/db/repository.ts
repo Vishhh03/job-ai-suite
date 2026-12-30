@@ -28,6 +28,8 @@ export interface SettingsPatch {
 	encrypted_cf_api_token?: string | null;
 	include_stretch_by_default?: number;
 	default_region_filter?: string;
+	max_exp_years?: number;
+	strict_india_eligibility?: number;
 }
 
 const ALLOWED_SETTINGS_KEYS: ReadonlyArray<keyof SettingsPatch> = [
@@ -41,6 +43,8 @@ const ALLOWED_SETTINGS_KEYS: ReadonlyArray<keyof SettingsPatch> = [
 	"encrypted_cf_api_token",
 	"include_stretch_by_default",
 	"default_region_filter",
+	"max_exp_years",
+	"strict_india_eligibility",
 ];
 
 export async function getOrCreateSettings(db: D1Database): Promise<AppSettingsRow> {
@@ -659,17 +663,23 @@ export async function updateJobStatus(
 
 export async function listJobs(
 	db: D1Database,
-	options: { includeApplied?: boolean; includeHidden?: boolean; limit?: number } = {},
+	options: {
+		includeApplied?: boolean;
+		includeHidden?: boolean;
+		excludeUs?: boolean;
+		limit?: number;
+	} = {},
 ): Promise<JobRow[]> {
 	const statusClause =
 		options.includeApplied || options.includeHidden
 			? "status IN ('active', 'applied')"
 			: "status = 'active'";
+	const regionClause = options.excludeUs === false ? "" : "AND region_tag != 'US'";
 	const res = await db
 		.prepare(
 			`SELECT * FROM jobs
 			 WHERE ${statusClause}
-			   AND region_tag != 'US'
+			   ${regionClause}
 			 ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC,
 			          is_india_or_remote DESC,
 			          is_stretch ASC,
@@ -861,8 +871,10 @@ export interface DashboardMetrics {
 export async function getDashboardMetrics(
 	db: D1Database,
 	utcDate: string,
+	options: { excludeUs?: boolean } = {},
 ): Promise<DashboardMetrics> {
 	const since24h = new Date(Date.now() - 86_400_000).toISOString();
+	const regionClause = options.excludeUs === false ? "" : "AND region_tag != 'US'";
 	const [jobAgg, srcAgg, pendingCount, seenAgg, usageToday] = await Promise.all([
 		db
 			.prepare(
@@ -874,7 +886,7 @@ export async function getDashboardMetrics(
 					SUM(CASE WHEN status = 'active' AND COALESCE(posted_at, first_seen_at) >= ? THEN 1 ELSE 0 END) AS fresh24h
 				 FROM jobs
 				 WHERE status IN ('active', 'applied')
-				   AND region_tag != 'US'`,
+				   ${regionClause}`,
 			)
 			.bind(since24h)
 			.first<{

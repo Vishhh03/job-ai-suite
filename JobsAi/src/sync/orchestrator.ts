@@ -92,7 +92,14 @@ export async function crawlAndStageSource(
 ): Promise<SourceCrawlStepStats> {
 	const utcDate = utcToday();
 	const crawlStartIso = new Date().toISOString();
-	const dailyUsage = await getDailyUsage(env.DB, utcDate);
+	const [dailyUsage, settings] = await Promise.all([
+		getDailyUsage(env.DB, utcDate),
+		getOrCreateSettings(env.DB),
+	]);
+	const profile = {
+		maxExpYears: settings.max_exp_years ?? 3,
+		strictIndiaEligibility: settings.strict_india_eligibility !== 0,
+	};
 	const browserCap = Number.parseInt(env.DAILY_BROWSER_MS_SOFT_LIMIT || "480000", 10) || 480_000;
 
 	let rawFetched = 0;
@@ -167,7 +174,7 @@ export async function crawlAndStageSource(
 			}
 
 			if (job.needsDetailFetch && job.detailUrl) {
-				const titleCheck = prefilterByTitleOnly(job);
+				const titleCheck = prefilterByTitleOnly(job, profile);
 				if (!titleCheck.pass) {
 					prefilterDropped++;
 					seenBatch.push({
@@ -207,7 +214,7 @@ export async function crawlAndStageSource(
 				continue;
 			}
 
-			const prefilter = prefilterAndCompressJob(job);
+			const prefilter = prefilterAndCompressJob(job, profile);
 			if (!prefilter.pass) {
 				prefilterDropped++;
 				seenBatch.push({
@@ -297,6 +304,12 @@ export async function processDetailFetchBatch(
 		return { fetched: 0, prefilterDropped: 0, queuedForAi: 0, failed: 0, hasMore: false };
 	}
 
+	const settings = await getOrCreateSettings(env.DB);
+	const profile = {
+		maxExpYears: settings.max_exp_years ?? 3,
+		strictIndiaEligibility: settings.strict_india_eligibility !== 0,
+	};
+
 	let fetchedCount = 0;
 	let prefilterDropped = 0;
 	let queuedForAi = 0;
@@ -335,7 +348,7 @@ export async function processDetailFetchBatch(
 				descriptionText: detail.descriptionText,
 			};
 
-			const prefilter = prefilterAndCompressJob(fullJob);
+			const prefilter = prefilterAndCompressJob(fullJob, profile);
 			if (!prefilter.pass) {
 				prefilterDropped++;
 				seenBatch.push({
@@ -416,8 +429,16 @@ export async function processAiDecisionBatch(
 	const fallbackModel = env.AI_FALLBACK_MODEL || "@cf/meta/llama-3.2-3b-instruct";
 
 	const utcDate = utcToday();
-	const usage = await getDailyUsage(env.DB, utcDate);
-	if (usage.estimated_neurons >= softLimit) {
+	const [usage, settings] = await Promise.all([
+		getDailyUsage(env.DB, utcDate),
+		getOrCreateSettings(env.DB),
+	]);
+	const profile = {
+		maxExpYears: settings.max_exp_years ?? 3,
+		strictIndiaEligibility: settings.strict_india_eligibility !== 0,
+	};
+	const effectiveStartNeurons = Math.max(usage.estimated_neurons, usage.actual_neurons ?? 0);
+	if (effectiveStartNeurons >= softLimit) {
 		return {
 			processed: 0,
 			accepted: 0,
@@ -446,7 +467,7 @@ export async function processAiDecisionBatch(
 	let jobsUpserted = 0;
 	let neuronsUsed = 0;
 	let budgetPaused = false;
-	let runningTotalNeurons = usage.estimated_neurons;
+	let runningTotalNeurons = effectiveStartNeurons;
 
 	for (const cand of candidates) {
 		if (runningTotalNeurons >= softLimit) {
@@ -461,7 +482,10 @@ export async function processAiDecisionBatch(
 		}
 		const sourceName = source?.name ?? cand.company;
 
-		if (isIneligibleLocationForIndia(cand.raw_location, cand.compressed_text)) {
+		if (
+			profile.strictIndiaEligibility &&
+			isIneligibleLocationForIndia(cand.raw_location, cand.compressed_text)
+		) {
 			processed++;
 			await upsertSeenPosting(env.DB, {
 				source_id: cand.source_id,
@@ -481,7 +505,13 @@ export async function processAiDecisionBatch(
 		}
 
 		try {
-			const decisionRes = await runDecisionGate(env.AI, cand, decisionModel);
+			const decisionRes = await runDecisionGate(
+				env.AI,
+				cand,
+				decisionModel,
+				fallbackModel,
+				profile,
+			);
 			processed++;
 			neuronsUsed += decisionRes.estimatedNeurons;
 			runningTotalNeurons += decisionRes.estimatedNeurons;
@@ -521,6 +551,8 @@ export async function processAiDecisionBatch(
 			const extractRes = await runSmartExtraction(env.AI, cand, d, {
 				extractModel,
 				fallbackModel,
+				maxExpYears: profile.maxExpYears,
+				strictIndiaEligibility: profile.strictIndiaEligibility,
 			});
 			neuronsUsed += extractRes.estimatedNeurons;
 			runningTotalNeurons += extractRes.estimatedNeurons;

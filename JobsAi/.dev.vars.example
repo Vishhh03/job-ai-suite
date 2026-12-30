@@ -10,3 +10,7 @@ ALLOWED_EMAIL=you@gmail.com
 # (can also be configured from the Admin Settings UI after deploying)
 # CLOUDFLARE_ACCOUNT_ID=your-32-char-cloudflare-account-id
 # CLOUDFLARE_API_TOKEN=your-cloudflare-account-analytics-read-token
+
+# Optional build/deploy overrides (for `cf deploy` / `cf dev`):
+# CLOUDFLARE_CUSTOM_DOMAIN=jobs.example.com
+# EMAILAI_D1_ID=your-existing-emailai-d1-uuid

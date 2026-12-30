@@ -44,6 +44,24 @@ export const CLIENT_SCRIPT = `
 		}
 	});
 
+	for (const closeBtn of Array.from(document.querySelectorAll(".alert-close"))) {
+		closeBtn.addEventListener("click", () => {
+			const alertBox = closeBtn.closest(".alert");
+			if (alertBox instanceof HTMLElement) {
+				alertBox.hidden = true;
+			}
+		});
+	}
+
+	try {
+		const cleanUrl = new URL(window.location.href);
+		if (cleanUrl.searchParams.has("notice") || cleanUrl.searchParams.has("noticeType")) {
+			cleanUrl.searchParams.delete("notice");
+			cleanUrl.searchParams.delete("noticeType");
+			window.history.replaceState(null, "", cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+		}
+	} catch {}
+
 	const menuTrigger = document.getElementById("menu-trigger");
 	const workspaceMenu = document.getElementById("workspace-menu");
 	if (menuTrigger && workspaceMenu) {
@@ -116,7 +134,8 @@ export const CLIENT_SCRIPT = `
 
 		if (tabPanelsWrap) {
 			tabPanelsWrap.addEventListener("beforematch", (event) => {
-				const targetPanel = event.target instanceof Element ? event.target.closest('[role="tabpanel"]') : null;
+				const targetPanel =
+					event.target instanceof Element ? event.target.closest('[role="tabpanel"]') : null;
 				if (!targetPanel) return;
 				const labelId = targetPanel.getAttribute("aria-labelledby");
 				const matchingTab = tabs.find((t) => t.id === labelId);
@@ -135,12 +154,17 @@ export const CLIENT_SCRIPT = `
 	if (sourceRows.length > 0) {
 		let activeSourceKind = "ALL";
 		const filterSources = () => {
-			const query = sourceSearchInput instanceof HTMLInputElement ? sourceSearchInput.value.trim().toLowerCase() : "";
+			const query =
+				sourceSearchInput instanceof HTMLInputElement
+					? sourceSearchInput.value.trim().toLowerCase()
+					: "";
 			let shown = 0;
 			for (const row of sourceRows) {
 				const kind = row.dataset.sourceKind || "";
 				const hay = row.dataset.sourceSearch || "";
-				const show = (activeSourceKind === "ALL" || kind === activeSourceKind) && (!query || hay.includes(query));
+				const show =
+					(activeSourceKind === "ALL" || kind === activeSourceKind) &&
+					(!query || hay.includes(query));
 				row.hidden = !show;
 				if (show) shown++;
 			}
@@ -166,14 +190,35 @@ export const CLIENT_SCRIPT = `
 		}
 	}
 
-	const scrapeForm = document.getElementById("scrape-form");
-	const scrapeBtn = document.getElementById("scrape-btn");
-	if (scrapeForm && scrapeBtn instanceof HTMLButtonElement) {
-		scrapeForm.addEventListener("submit", () => {
-			scrapeBtn.disabled = true;
-			scrapeBtn.textContent = "Starting scrape...";
+	for (const form of Array.from(document.querySelectorAll('form[action="/scrape"]'))) {
+		form.addEventListener("submit", () => {
+			const btn = form.querySelector('button[type="submit"]');
+			if (btn instanceof HTMLButtonElement) {
+				btn.disabled = true;
+				btn.textContent = "Starting...";
+			}
 		});
 	}
+
+	const SAVED_STORAGE_KEY = "jobsai_saved_ids";
+	const savedIds = new Set();
+	try {
+		const rawSaved = localStorage.getItem(SAVED_STORAGE_KEY);
+		if (rawSaved) {
+			const parsed = JSON.parse(rawSaved);
+			if (Array.isArray(parsed)) {
+				for (const id of parsed) {
+					if (typeof id === "string" && id) savedIds.add(id);
+				}
+			}
+		}
+	} catch {}
+
+	const persistSavedIds = () => {
+		try {
+			localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(Array.from(savedIds)));
+		} catch {}
+	};
 
 	const table = document.getElementById("jobs-table");
 	const tableBody = document.getElementById("jobs-tbody");
@@ -183,22 +228,102 @@ export const CLIENT_SCRIPT = `
 	const sourceSelect = document.getElementById("source-filter");
 	const stretchBtn = document.getElementById("stretch-toggle");
 	const appliedBtn = document.getElementById("applied-toggle");
+	const savedBtn = document.getElementById("saved-toggle");
+	const savedCountEl = document.getElementById("saved-count");
 	const countLabel = document.getElementById("visible-count");
 	const statusRegion = document.getElementById("table-status");
 	const emptyFilterRow = document.getElementById("empty-filter-row");
 	const resetFilterBtn = document.getElementById("reset-filters");
+	const exportXlsxLink = document.getElementById("export-xlsx-link");
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+		const target = event.target;
+		if (
+			target instanceof HTMLElement &&
+			(target.tagName === "INPUT" ||
+				target.tagName === "TEXTAREA" ||
+				target.tagName === "SELECT" ||
+				target.isContentEditable)
+		) {
+			return;
+		}
+		if (document.querySelector("dialog[open]")) return;
+		if (searchInput instanceof HTMLInputElement && !searchInput.closest("[hidden]")) {
+			event.preventDefault();
+			searchInput.focus();
+			searchInput.select();
+		}
+	});
 
 	if (table && tableBody) {
 		const rows = Array.from(tableBody.querySelectorAll("tr[data-company]"));
+		const saveBtns = Array.from(tableBody.querySelectorAll(".js-save-job-btn"));
 		const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 		const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-		let activeRegion = table.dataset.defaultRegion || "INDIA_REMOTE";
-		let includeStretch = stretchBtn ? stretchBtn.getAttribute("aria-pressed") !== "false" : true;
+		const defaultRegion = table.dataset.defaultRegion || "INDIA_REMOTE";
+		const defaultStretch = stretchBtn ? stretchBtn.getAttribute("aria-pressed") !== "false" : true;
+		let activeRegion = defaultRegion;
+		let includeStretch = defaultStretch;
 		let includeApplied = appliedBtn ? appliedBtn.getAttribute("aria-pressed") === "true" : false;
+		let onlySaved = false;
 		let sortKey = "posted";
 		let sortAsc = false;
 		let announceTimer = 0;
+
+		const syncSavedUi = () => {
+			let activeSavedCount = 0;
+			for (const btn of saveBtns) {
+				if (!(btn instanceof HTMLElement)) continue;
+				const id = btn.dataset.saveJobId || "";
+				const isSaved = savedIds.has(id);
+				if (isSaved) activeSavedCount++;
+				btn.setAttribute("aria-pressed", String(isSaved));
+				const lbl = btn.querySelector(".save-label");
+				if (lbl) lbl.textContent = isSaved ? "Saved" : "Save";
+			}
+			if (savedCountEl) {
+				savedCountEl.textContent = String(activeSavedCount);
+			}
+		};
+
+		syncSavedUi();
+
+		try {
+			const initParams = new URLSearchParams(window.location.search);
+			const qRegion = initParams.get("region");
+			if (qRegion && regionPills.some((p) => p.getAttribute("data-region-filter") === qRegion)) {
+				activeRegion = qRegion;
+				for (const p of regionPills) {
+					const active = p.getAttribute("data-region-filter") === activeRegion;
+					p.classList.toggle("active", active);
+					p.setAttribute("aria-pressed", String(active));
+				}
+			}
+			const qCat = initParams.get("category");
+			if (qCat && roleSelect instanceof HTMLSelectElement) {
+				roleSelect.value = qCat;
+			}
+			const qSrc = initParams.get("sourceId");
+			if (qSrc && sourceSelect instanceof HTMLSelectElement) {
+				sourceSelect.value = qSrc;
+			}
+			if (initParams.get("includeStretch") === "0" && stretchBtn) {
+				includeStretch = false;
+				stretchBtn.setAttribute("aria-pressed", "false");
+				stretchBtn.classList.remove("active");
+			}
+			if (initParams.get("includeApplied") === "1" && appliedBtn) {
+				includeApplied = true;
+				appliedBtn.setAttribute("aria-pressed", "true");
+				appliedBtn.classList.add("active");
+			}
+			const qText = initParams.get("q");
+			if (qText && searchInput instanceof HTMLInputElement) {
+				searchInput.value = qText;
+			}
+		} catch {}
 
 		const moveRow = Object.hasOwn(Element.prototype, "moveBefore")
 			? (row) => tableBody.moveBefore(row, null)
@@ -237,13 +362,57 @@ export const CLIENT_SCRIPT = `
 			return sortAsc ? cmp : -cmp;
 		};
 
+		const syncUrlAndExportLink = (roleVal, sourceVal, query) => {
+			const exportParams = new URLSearchParams();
+			if (activeRegion !== "ALL") exportParams.set("region", activeRegion);
+			if (roleVal !== "ALL") exportParams.set("category", roleVal);
+			if (sourceVal !== "ALL") exportParams.set("sourceId", sourceVal);
+			if (!includeStretch) exportParams.set("includeStretch", "0");
+			if (includeApplied) exportParams.set("includeApplied", "1");
+			if (query) exportParams.set("q", query);
+
+			const isFiltered =
+				activeRegion !== defaultRegion ||
+				roleVal !== "ALL" ||
+				sourceVal !== "ALL" ||
+				includeStretch !== defaultStretch ||
+				includeApplied ||
+				Boolean(query);
+
+			if (exportXlsxLink instanceof HTMLAnchorElement) {
+				const exportQs = exportParams.toString();
+				exportXlsxLink.href = isFiltered && exportQs ? "/export.xlsx?" + exportQs : "/export.xlsx";
+				exportXlsxLink.textContent = isFiltered ? "Export Filtered .xlsx" : "Export .xlsx";
+			}
+
+			try {
+				const urlParams = new URLSearchParams();
+				if (activeRegion !== defaultRegion) urlParams.set("region", activeRegion);
+				if (roleVal !== "ALL") urlParams.set("category", roleVal);
+				if (sourceVal !== "ALL") urlParams.set("sourceId", sourceVal);
+				if (includeStretch !== defaultStretch) {
+					urlParams.set("includeStretch", includeStretch ? "1" : "0");
+				}
+				if (includeApplied) urlParams.set("includeApplied", "1");
+				if (query) urlParams.set("q", query);
+				const qs = urlParams.toString();
+				window.history.replaceState(
+					null,
+					"",
+					window.location.pathname + (qs ? "?" + qs : "") + window.location.hash,
+				);
+			} catch {}
+		};
+
 		const applyFilterAndSort = ({ animate = false, announceMessage = "", immediateAnnounce = false } = {}) => {
-			const query = searchInput instanceof HTMLInputElement ? searchInput.value.trim().toLowerCase() : "";
+			const query =
+				searchInput instanceof HTMLInputElement ? searchInput.value.trim().toLowerCase() : "";
 			const roleVal = roleSelect instanceof HTMLSelectElement ? roleSelect.value : "ALL";
 			const sourceVal = sourceSelect instanceof HTMLSelectElement ? sourceSelect.value : "ALL";
 			const visible = [];
 
 			for (const row of rows) {
+				const jobId = row.dataset.jobId || "";
 				const rowRegion = row.dataset.region || "";
 				const isIndiaRemote = row.dataset.indiaremote === "1";
 				const isStretch = row.dataset.stretch === "1";
@@ -257,11 +426,13 @@ export const CLIENT_SCRIPT = `
 					(activeRegion === "INDIA_REMOTE" ? isIndiaRemote : rowRegion === activeRegion);
 				const stretchOk = includeStretch || !isStretch;
 				const appliedOk = includeApplied || !isApplied;
+				const savedOk = !onlySaved || savedIds.has(jobId);
 				const roleOk = roleVal === "ALL" || rowRoleCat === roleVal;
 				const sourceOk = sourceVal === "ALL" || rowSource === sourceVal;
 				const queryOk = !query || hay.includes(query);
 
-				const show = regionOk && stretchOk && appliedOk && roleOk && sourceOk && queryOk;
+				const show =
+					regionOk && stretchOk && appliedOk && savedOk && roleOk && sourceOk && queryOk;
 				row.hidden = !show;
 				if (show) visible.push(row);
 			}
@@ -293,13 +464,48 @@ export const CLIENT_SCRIPT = `
 			}
 
 			if (countLabel) {
-				const poolSize = includeApplied ? rows.length : rows.filter((r) => r.dataset.status !== "applied").length;
+				const poolSize = includeApplied
+					? rows.length
+					: rows.filter((r) => r.dataset.status !== "applied").length;
 				countLabel.textContent = visible.length + " of " + poolSize + " openings shown";
 			}
+
+			syncUrlAndExportLink(roleVal, sourceVal, query);
+
 			if (announceMessage) {
 				announceStatus(announceMessage, immediateAnnounce);
 			}
 		};
+
+		for (const btn of saveBtns) {
+			btn.addEventListener("click", () => {
+				if (!(btn instanceof HTMLElement)) return;
+				const jobId = btn.dataset.saveJobId || "";
+				if (!jobId) return;
+				if (savedIds.has(jobId)) {
+					savedIds.delete(jobId);
+				} else {
+					savedIds.add(jobId);
+				}
+				persistSavedIds();
+				syncSavedUi();
+				if (onlySaved) {
+					applyFilterAndSort({ immediateAnnounce: true });
+				}
+			});
+		}
+
+		if (savedBtn) {
+			savedBtn.addEventListener("click", () => {
+				onlySaved = !onlySaved;
+				savedBtn.setAttribute("aria-pressed", String(onlySaved));
+				savedBtn.classList.toggle("active", onlySaved);
+				applyFilterAndSort({
+					announceMessage: onlySaved ? "Showing saved roles only" : "Showing all roles",
+					immediateAnnounce: true,
+				});
+			});
+		}
 
 		const sortBy = (button) => {
 			const th = button.closest("th");
@@ -344,7 +550,8 @@ export const CLIENT_SCRIPT = `
 					p.setAttribute("aria-pressed", String(active));
 				}
 				applyFilterAndSort({
-					announceMessage: "Filtered by " + (pill.textContent ? pill.textContent.trim() : activeRegion),
+					announceMessage:
+						"Filtered by " + (pill.textContent ? pill.textContent.trim() : activeRegion),
 					immediateAnnounce: true,
 				});
 			});
@@ -356,7 +563,9 @@ export const CLIENT_SCRIPT = `
 				stretchBtn.setAttribute("aria-pressed", String(includeStretch));
 				stretchBtn.classList.toggle("active", includeStretch);
 				applyFilterAndSort({
-					announceMessage: includeStretch ? "Including 1 to 3 year stretch roles" : "Strict under 3 year roles only",
+					announceMessage: includeStretch
+						? "Including stretch roles"
+						: "Strict experience cap roles only",
 					immediateAnnounce: true,
 				});
 			});
@@ -378,7 +587,9 @@ export const CLIENT_SCRIPT = `
 			roleSelect.addEventListener("change", () => applyFilterAndSort({ immediateAnnounce: true }));
 		}
 		if (sourceSelect instanceof HTMLSelectElement) {
-			sourceSelect.addEventListener("change", () => applyFilterAndSort({ immediateAnnounce: true }));
+			sourceSelect.addEventListener("change", () =>
+				applyFilterAndSort({ immediateAnnounce: true }),
+			);
 		}
 		if (searchInput instanceof HTMLInputElement) {
 			searchInput.addEventListener("input", () => {
@@ -394,6 +605,7 @@ export const CLIENT_SCRIPT = `
 				activeRegion = "ALL";
 				includeStretch = true;
 				includeApplied = false;
+				onlySaved = false;
 				if (searchInput instanceof HTMLInputElement) searchInput.value = "";
 				if (roleSelect instanceof HTMLSelectElement) roleSelect.value = "ALL";
 				if (sourceSelect instanceof HTMLSelectElement) sourceSelect.value = "ALL";
@@ -404,6 +616,10 @@ export const CLIENT_SCRIPT = `
 				if (appliedBtn) {
 					appliedBtn.setAttribute("aria-pressed", "false");
 					appliedBtn.classList.remove("active");
+				}
+				if (savedBtn) {
+					savedBtn.setAttribute("aria-pressed", "false");
+					savedBtn.classList.remove("active");
 				}
 				for (const p of regionPills) {
 					const isAll = p.getAttribute("data-region-filter") === "ALL";

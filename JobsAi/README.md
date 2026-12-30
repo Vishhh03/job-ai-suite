@@ -1,6 +1,6 @@
-# JobsAi — Cost-Effective Early-Career Software & DevOps Scraper (`jobs.vishalshaji.com`)
+# JobsAi — Cost-Effective Early-Career Software & DevOps Scraper
 
-A Cloudflare Workers + Workflows + D1 + Workers AI + Browser Rendering job aggregator that crawls **NETGEAR** and curated developer/ATS job boards to find **Software Engineering, DevOps, SRE, Cloud, Systems, and QA Automation** openings requiring **~2 years and strictly `< 3` years of experience** (including `0–2y` entry-level roles and explicitly tagged `1–3y` stretch ranges).
+A Cloudflare Workers + Workflows + D1 + Workers AI + Browser Rendering job aggregator that crawls **NETGEAR** and curated developer/ATS job boards to find **Software Engineering, DevOps, SRE, Cloud, Systems, and QA Automation** openings requiring **~2 years and strictly `< 3` years of experience** by default (customizable in Admin Settings for higher experience ceilings or global region modes).
 
 ## Cost-Effective 4-Stage AI Pipeline
 
@@ -33,15 +33,14 @@ A Cloudflare Workers + Workflows + D1 + Workers AI + Browser Rendering job aggre
    npm run dev
    ```
 
-## Deploy to `jobs.vishalshaji.com`
+## Deploy to Your Cloudflare Account
 
 1. Create `.secrets.prod` (gitignored):
    ```bash
    cp .dev.vars.example .secrets.prod
    ```
-2. Deploy Worker + custom domain + auto-provisioned D1:
+2. Deploy Worker + auto-provisioned D1 (optionally attach a custom domain via `CLOUDFLARE_CUSTOM_DOMAIN`):
    ```bash
-   $env:CLOUDFLARE_CUSTOM_DOMAIN="jobs.vishalshaji.com"
    npx cf deploy --secrets-file .secrets.prod
    ```
 3. Apply SQL migrations to the provisioned D1 database:
@@ -49,3 +48,11 @@ A Cloudflare Workers + Workflows + D1 + Workers AI + Browser Rendering job aggre
    npx cf d1 list
    npx cf d1 migrations apply <your-jobsai-db-uuid>
    ```
+   _(Schema initialization and new column migrations also run idempotently on Worker startup.)_
+
+## Customization
+
+Sign in via **Menu → Admin Sign In (Google)** to customize without editing code:
+- **Candidate Profile & Board Defaults:** Adjust the maximum experience ceiling (`1`–`15` years, default `< 3`), switch between `India + Eligible Remote` and `Global / All Regions` eligibility, set the default board region pill, and toggle stretch roles.
+- **Custom ATS & Career Sources:** Add Ashby, Greenhouse, Lever, RSS, JSON-LD, or Browser Rendering SPA career pages with custom crawl intervals and public career URLs.
+- **Visitor Bookmarks & Filtered Exports:** Visitors can save/star roles locally (`Saved` filter pill), press `/` to search, share URL-synced filter links, and export filtered `.xlsx` workbooks.

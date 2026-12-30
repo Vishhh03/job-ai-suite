@@ -2,7 +2,7 @@ export const BASE_STYLES = `
 @layer reset, tokens, base, components, utilities;
 
 @layer reset {
-	:where(html, body, main, header, nav, section, article, aside, footer, div, dl, dt, dd, ul, ol, li, h1, h2, h3, p, a, span, code, pre, time, progress, details, summary, form, fieldset, legend, label, input, select, button, table, caption, thead, tbody, tr, th, td, dialog, search) {
+	:where(html, body, main, header, nav, section, article, aside, footer, div, dl, dt, dd, ul, ol, li, h1, h2, h3, p, a, span, code, pre, time, progress, details, summary, form, fieldset, legend, label, input, select, button, table, caption, thead, tbody, tr, th, td, dialog, search, kbd) {
 		box-sizing: border-box;
 	}
 
@@ -256,6 +256,10 @@ export const BASE_STYLES = `
 		outline-offset: 2px;
 	}
 
+	:where(#main-content, #admin-section, #jobs-heading, #sources-heading) {
+		scroll-margin-block-start: 4.75rem;
+	}
+
 	label {
 		display: inline-block;
 		font-size: 0.84rem;
@@ -454,22 +458,50 @@ export const BASE_STYLES = `
 		font-size: 0.8rem;
 	}
 
-	.workspace-menu {
-		inset: unset;
-		position-anchor: --menu-btn;
-		position-area: block-end span-inline-start;
-		margin-block-start: 0.35rem;
-		min-inline-size: 13.5rem;
+	.menu-trigger {
+		anchor-name: --menu-btn;
+	}
+
+	.workspace-menu[popover] {
+		margin: 0;
 		padding: 0.35rem;
+		inline-size: max-content;
+		min-inline-size: 13.5rem;
+		max-inline-size: calc(100dvw - 1.5rem);
 		border-radius: var(--radius-md);
-		border: 1px solid var(--border);
+		border: 1px solid var(--border-control);
 		background-color: var(--surface);
 		color: var(--text);
 		box-shadow: var(--shadow-menu);
+		inset: auto;
+		inset-block-start: 3.75rem;
+		inset-inline-end: 1.25rem;
 	}
 
-	.menu-trigger {
-		anchor-name: --menu-btn;
+	@supports (anchor-name: --x) {
+		.workspace-menu[popover] {
+			position-anchor: --menu-btn;
+			inset: auto;
+			position-area: block-end span-inline-start;
+			margin-block-start: 0.35rem;
+		}
+	}
+
+	@supports not selector(:popover-open) {
+		[popover]:not(.\\:popover-open) {
+			display: none;
+		}
+	}
+
+	.workspace-menu:where(:popover-open, .\\:popover-open) {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+
+	.workspace-menu .inline-form {
+		display: flex;
+		inline-size: 100%;
 	}
 
 	.menu-item {
@@ -562,6 +594,39 @@ export const BASE_STYLES = `
 		border: 1px solid var(--border);
 		background-color: var(--surface);
 		font-size: 0.9rem;
+	}
+
+	.alert-icon {
+		flex-shrink: 0;
+		margin-block-start: 0.12rem;
+	}
+
+	.alert-body {
+		color: var(--text);
+		min-inline-size: 0;
+		flex: 1 1 auto;
+	}
+
+	.alert-close {
+		flex-shrink: 0;
+		display: inline-grid;
+		place-items: center;
+		inline-size: 1.65rem;
+		block-size: 1.65rem;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: currentColor;
+		font-size: 1.15rem;
+		line-height: 1;
+		cursor: pointer;
+		opacity: 0.75;
+	}
+
+	.alert-close:hover {
+		opacity: 1;
+		background-color: var(--surface-subtle);
 	}
 
 	.alert-ok {
@@ -831,10 +896,50 @@ export const BASE_STYLES = `
 		font-size: 0.86rem;
 	}
 
+	.search-box {
+		position: relative;
+		inline-size: min(100%, 19rem);
+	}
+
 	.search-input {
 		min-block-size: 2.2rem;
-		inline-size: min(100%, 19rem);
+		inline-size: 100%;
+		padding-inline-end: 2.2rem;
 		font-size: 0.9rem;
+	}
+
+	.kbd-hint {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-end: 0.55rem;
+		transform: translateY(-50%);
+		display: inline-grid;
+		place-items: center;
+		min-inline-size: 1.3rem;
+		block-size: 1.3rem;
+		padding-inline: 0.3rem;
+		border-radius: 0.25rem;
+		border: 1px solid var(--border);
+		background-color: var(--surface-subtle);
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.72rem;
+		line-height: 1;
+		pointer-events: none;
+	}
+
+	.search-input:focus + .kbd-hint {
+		opacity: 0;
+	}
+
+	.js-save-job-btn[aria-pressed="true"] {
+		background-color: var(--info-bg);
+		border-color: var(--info-border);
+		color: var(--info-fg);
+	}
+
+	.js-save-job-btn[aria-pressed="true"] svg path {
+		fill: currentColor;
 	}
 
 	.table-wrap {
@@ -1211,6 +1316,42 @@ export const BASE_STYLES = `
 
 	.nowrap {
 		white-space: nowrap;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.btn:active:not(:disabled),
+		.filter-pill:active:not(:disabled) {
+			transform: scale(0.98);
+		}
+	}
+
+	@media (forced-colors: active) {
+		.metric-strip,
+		.metric-cell,
+		.panel,
+		.settings-fieldset,
+		.table-wrap,
+		.badge,
+		.chip,
+		.btn,
+		.filter-pill,
+		.workspace-menu,
+		dialog {
+			border-color: CanvasText;
+		}
+
+		.btn-primary,
+		.filter-pill.active,
+		.filter-pill[aria-pressed="true"] {
+			background-color: Highlight;
+			color: HighlightText;
+			border-color: Highlight;
+		}
+
+		.dot-live {
+			background-color: Highlight;
+			border: 1px solid CanvasText;
+		}
 	}
 }
 

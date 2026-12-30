@@ -183,4 +183,20 @@ describe("Stage 1 prefilter and JD section compressor", () => {
 		expect(cleaned).not.toContain("<p>");
 		expect(cleaned).not.toContain("&lt;");
 	});
+
+	it("supports customizable experience ceilings and global eligibility mode", () => {
+		const midLevelRole = makeJob({
+			title: "Senior Backend Engineer",
+			location: "Remote, United States",
+			descriptionText: "Requirements:\n- 4+ years of Go and distributed systems experience.",
+		});
+
+		expect(prefilterAndCompressJob(midLevelRole).pass).toBe(false);
+		expect(
+			prefilterAndCompressJob(midLevelRole, {
+				maxExpYears: 6,
+				strictIndiaEligibility: false,
+			}).pass,
+		).toBe(true);
+	});
 });

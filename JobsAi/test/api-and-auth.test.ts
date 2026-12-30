@@ -162,10 +162,22 @@ describe("Public job board, API filters, .xlsx export, and admin OAuth gates", (
 		const xlsxRes = await exports.default.fetch("https://example.com/export.xlsx");
 		expect(xlsxRes.status).toBe(200);
 		const entries = unzipSync(new Uint8Array(await xlsxRes.arrayBuffer()));
+		const contentTypesXml = strFromU8(entries["[Content_Types].xml"]!);
+		expect(contentTypesXml).toContain(
+			'ContentType="application/vnd.openxmlformats-package.relationships+xml"',
+		);
 		const sheetXml = strFromU8(entries["xl/worksheets/sheet1.xml"]!);
 		expect(sheetXml).toContain("Software Engineer - Insight");
 		expect(sheetXml).toContain("Stretch (1-3y)");
 		expect(sheetXml).not.toContain("Austin, TX");
+
+		const filteredXlsxRes = await exports.default.fetch(
+			"https://example.com/export.xlsx?region=INDIA_REMOTE",
+		);
+		const filteredEntries = unzipSync(new Uint8Array(await filteredXlsxRes.arrayBuffer()));
+		const filteredSheetXml = strFromU8(filteredEntries["xl/worksheets/sheet1.xml"]!);
+		expect(filteredSheetXml).toContain("Software Engineer - Insight");
+		expect(filteredSheetXml).not.toContain("Grafana Labs");
 	});
 
 	it("blocks unauthenticated admin actions and allows authenticated ALLOWED_EMAIL source CRUD", async () => {
@@ -330,5 +342,58 @@ describe("Public job board, API filters, .xlsx export, and admin OAuth gates", (
 		const afterSyncOpen = await exports.default.fetch("https://example.com/api/jobs?region=ALL");
 		const afterSyncJson = (await afterSyncOpen.json()) as { count: number };
 		expect(afterSyncJson.count).toBe(0);
+	});
+
+	it("handles invalid Cloudflare tokens gracefully and persists candidate profile customization", async () => {
+		const adminSession = await signPayload(
+			{ email: env.ALLOWED_EMAIL, exp: Date.now() + 60_000 },
+			env.SESSION_SECRET,
+		);
+		const authHeaders = {
+			Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(adminSession)}`,
+			Origin: "https://example.com",
+		};
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+			new Response("Invalid token", { status: 403 }),
+		);
+
+		const badTokenForm = new FormData();
+		badTokenForm.set("action", "save_cf_token");
+		badTokenForm.set("cf_account_id", "0123456789abcdef0123456789abcdef");
+		badTokenForm.set("cf_api_token", "bad_token");
+
+		const badTokenRes = await exports.default.fetch("https://example.com/admin/settings", {
+			method: "POST",
+			headers: authHeaders,
+			body: badTokenForm,
+			redirect: "manual",
+		});
+		expect(badTokenRes.status).toBe(303);
+		const badRedirect = new URL(badTokenRes.headers.get("Location") || "");
+		expect(badRedirect.searchParams.get("noticeType")).toBe("err");
+		expect(badRedirect.searchParams.get("notice")).toContain("Cloudflare token check failed");
+
+		const prefForm = new FormData();
+		prefForm.set("action", "save_preferences");
+		prefForm.set("max_exp_years", "5");
+		prefForm.set("strict_india_eligibility", "0");
+		prefForm.set("default_region_filter", "ALL");
+		prefForm.set("include_stretch_by_default", "0");
+
+		const prefRes = await exports.default.fetch("https://example.com/admin/settings", {
+			method: "POST",
+			headers: authHeaders,
+			body: prefForm,
+			redirect: "manual",
+		});
+		expect(prefRes.status).toBe(303);
+
+		const globalJobsRes = await exports.default.fetch("https://example.com/api/jobs?region=ALL");
+		const globalJobsJson = (await globalJobsRes.json()) as {
+			count: number;
+			jobs: Array<{ regionTag: string }>;
+		};
+		expect(globalJobsJson.jobs.some((j) => j.regionTag === "US")).toBe(true);
 	});
 });

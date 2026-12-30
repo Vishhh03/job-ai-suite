@@ -20,6 +20,14 @@ const NON_TARGET_TITLE_RE =
 const SENIOR_TITLE_RE =
 	/\b(director|vice president|\bvp\b|chief\b|\bcto\b|\bcio\b|head of|principal|distinguished|fellow|architect|staff\b|team lead|tech lead|technical lead|engineering manager|senior manager|\bmanager\b|\bsenior\b|\bsr\.?\b|\biii\b|\biv\b|\bv\b|level\s*[3-9]\b|\bl[5-9]\b)\b/i;
 
+const EXECUTIVE_TITLE_RE =
+	/\b(director|vice president|\bvp\b|chief\b|\bcto\b|\bcio\b|head of|principal|distinguished|fellow|engineering manager|senior manager|\bmanager\b)\b/i;
+
+export interface CandidateProfileOptions {
+	maxExpYears?: number;
+	strictIndiaEligibility?: boolean;
+}
+
 const JUNIOR_OVERRIDE_RE =
 	/\b(junior|\bjr\.?\b|entry[\s-]level|associate|new grad|graduate|fresher|intern)\b/i;
 
@@ -185,6 +193,7 @@ export function isIneligibleLocationForIndia(
  */
 export function prefilterByTitleOnly(
 	job: Pick<RawScrapedJob, "title" | "department" | "descriptionText"> & { location?: string },
+	options?: CandidateProfileOptions,
 ): {
 	pass: boolean;
 	disposition?: "prefilter_role_rejected" | "prefilter_exp_rejected";
@@ -195,7 +204,10 @@ export function prefilterByTitleOnly(
 		return { pass: false, disposition: "prefilter_role_rejected", reason: "Empty job title" };
 	}
 
-	if (isIneligibleLocationForIndia(job.location, job.descriptionText)) {
+	const strictIndia = options?.strictIndiaEligibility !== false;
+	const maxExpYears = options?.maxExpYears ?? 3;
+
+	if (strictIndia && isIneligibleLocationForIndia(job.location, job.descriptionText)) {
 		return {
 			pass: false,
 			disposition: "prefilter_role_rejected",
@@ -212,7 +224,8 @@ export function prefilterByTitleOnly(
 	}
 
 	const hasJuniorCue = JUNIOR_OVERRIDE_RE.test(title);
-	if (!hasJuniorCue && SENIOR_TITLE_RE.test(title)) {
+	const seniorityRe = maxExpYears <= 4 ? SENIOR_TITLE_RE : EXECUTIVE_TITLE_RE;
+	if (!hasJuniorCue && seniorityRe.test(title)) {
 		return {
 			pass: false,
 			disposition: "prefilter_exp_rejected",
@@ -246,7 +259,10 @@ export interface ExperienceExtractionHint {
 	maxYearsObserved: number | null;
 }
 
-export function analyzeExperienceHints(text: string): ExperienceExtractionHint {
+export function analyzeExperienceHints(
+	text: string,
+	maxExpYears = 3,
+): ExperienceExtractionHint {
 	if (!text) {
 		return {
 			ranges: [],
@@ -257,6 +273,7 @@ export function analyzeExperienceHints(text: string): ExperienceExtractionHint {
 		};
 	}
 
+	const cap = Number.isFinite(maxExpYears) ? Math.max(1, maxExpYears) : 3;
 	const lines = text.split(/\n+/).filter((line) => line.trim().length > 0);
 	const ranges: Array<{ min: number; max: number | null; snippet: string }> = [];
 
@@ -311,8 +328,8 @@ export function analyzeExperienceHints(text: string): ExperienceExtractionHint {
 		return acc === null ? val : Math.max(acc, val);
 	}, null);
 
-	// Fast-reject at 0 Neurons ONLY when every explicit experience floor is >= 3 years.
-	const unambiguousOver3Years = lowestMin >= 3;
+	// Fast-reject at 0 Neurons ONLY when every explicit experience floor is >= cap.
+	const unambiguousOver3Years = lowestMin >= cap;
 	const hintText = ranges
 		.slice(0, 3)
 		.map((r) => (r.max !== null ? `${r.min}-${r.max}y` : `${r.min}+y`))
@@ -394,8 +411,11 @@ export function compressJobForAi(job: RawScrapedJob): string {
 	return composed.slice(0, 1450);
 }
 
-export function prefilterAndCompressJob(job: RawScrapedJob): PrefilterResult {
-	const titleCheck = prefilterByTitleOnly(job);
+export function prefilterAndCompressJob(
+	job: RawScrapedJob,
+	options?: CandidateProfileOptions,
+): PrefilterResult {
+	const titleCheck = prefilterByTitleOnly(job, options);
 	if (!titleCheck.pass) {
 		return {
 			pass: false,
@@ -417,12 +437,13 @@ export function prefilterAndCompressJob(job: RawScrapedJob): PrefilterResult {
 		};
 	}
 
-	const expHint = analyzeExperienceHints(job.descriptionText);
+	const maxExpYears = options?.maxExpYears ?? 3;
+	const expHint = analyzeExperienceHints(job.descriptionText, maxExpYears);
 	if (expHint.unambiguousOver3Years) {
 		return {
 			pass: false,
 			disposition: "prefilter_exp_rejected",
-			reason: `Deterministic >=3y requirement rejected (${expHint.hintText})`,
+			reason: `Deterministic >=${maxExpYears}y requirement rejected (${expHint.hintText})`,
 			expMinYears: expHint.minYearsObserved,
 			expMaxYears: expHint.maxYearsObserved,
 		};

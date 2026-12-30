@@ -1,4 +1,7 @@
-import { isIneligibleLocationForIndia } from "../pipeline/prefilter.ts";
+import {
+	isIneligibleLocationForIndia,
+	type CandidateProfileOptions,
+} from "../pipeline/prefilter.ts";
 import {
 	AiDecisionSchema,
 	AiJobExtractionSchema,
@@ -468,12 +471,59 @@ function normalizeExtractionCandidate(raw: unknown, candidate: ScrapeCandidateRo
 	return rec;
 }
 
+function buildDecisionSystemPrompt(maxExpYears: number, strictIndia: boolean): string {
+	if (maxExpYears === 3 && strictIndia) {
+		return DECISION_SYSTEM_PROMPT;
+	}
+	const locRule = strictIndia
+		? `3. Location & remote eligibility rule for an INDIA-BASED applicant (CRITICAL):
+   - "reject" ANY US-only role OR any Remote role restricted to countries/regions excluding India (e.g., "Remote (Canada)", "Remote (UK)", "Home based - EMEA", "AMER or EMEA", or requiring residency/work authorization in US/Canada/UK/EU/Australia).
+   - Accept India roles, Worldwide/Anywhere Remote roles, APAC/Asia Remote roles open to India, or unrestricted Remote roles.`
+		: `3. Location rule: Accept roles in any region (India, Remote, US, Europe, APAC, Global).`;
+	return `You are a fast, cost-efficient job screening decision model.
+Determine whether a job posting matches THIS target profile:
+1. Role domain: Software Engineering (Backend, Frontend, Fullstack, Mobile, Embedded/Firmware, Systems, Security Eng, QA Automation/SDET) OR DevOps / SRE / Cloud / Platform / Infrastructure / Release Engineering.
+   - Reject non-engineering roles (Sales, Marketing, HR, L1/L2 Support, Customer/Solutions Engineering, Pure Manual QA, Product Manager).
+2. Experience rule: Strictly LESS THAN ${maxExpYears} YEARS minimum experience.
+   - "accept": Explicitly requires < ${maxExpYears} years minimum experience with max < ${maxExpYears}, or fits the experience cap cleanly.
+   - "stretch": Range starts under ${maxExpYears} and touches ${maxExpYears} (e.g., "${Math.max(0, maxExpYears - 2)}-${maxExpYears} years").
+   - "reject": Minimum required experience is >= ${maxExpYears} years.
+${locRule}
+
+Respond ONLY with a single JSON object using these exact enum values:
+{"verdict":"accept|stretch|reject","is_target_role":true,"exp_min_years":1,"exp_max_years":2,"exp_clarity":"explicit|inferred|unspecified","confidence":0.9,"exp_evidence":"1-2 years experience","reason":"short reason"}`;
+}
+
+function buildExtractionSystemPrompt(maxExpYears: number, strictIndia: boolean): string {
+	if (maxExpYears === 3 && strictIndia) {
+		return EXTRACTION_SYSTEM_PROMPT;
+	}
+	const locVeto = strictIndia
+		? `, OR is US-only, OR is a Remote role restricted to non-India countries/regions`
+		: "";
+	return `You are an expert engineering job analyst extracting structured metadata for Software & DevOps roles (<${maxExpYears} years experience).
+
+Rules:
+- Set final_keep=false if closer reading reveals this is NOT Software/DevOps/Cloud/Systems/Automation engineering, OR requires >= ${maxExpYears} years minimum experience${locVeto}.
+- Preserve country/region qualifiers from Location in location_clean.
+- Set is_stretch=true ONLY when the requirement starts under ${maxExpYears} and reaches ${maxExpYears}.
+- Set region_tag to "India", "Remote", "US", "Europe", "APAC", or "Global".
+- Set is_india_or_remote=true ONLY if location includes India OR is genuinely open to an India-based remote applicant.
+- Extract up to 8 concise tech_stack tags.
+- Set evidence_quote to a short verbatim snippet from the posting showing experience required.
+- Keep ai_summary concise (1-2 sentences) describing what the engineer builds.`;
+}
+
 export async function runDecisionGate(
 	ai: Ai,
 	candidate: ScrapeCandidateRow,
 	decisionModel: string,
 	fallbackDecisionModel = "@cf/meta/llama-3.2-3b-instruct",
+	profile?: CandidateProfileOptions,
 ): Promise<DecisionRunResult> {
+	const maxExpYears = profile?.maxExpYears ?? 3;
+	const strictIndia = profile?.strictIndiaEligibility !== false;
+	const systemPrompt = buildDecisionSystemPrompt(maxExpYears, strictIndia);
 	const userPrompt = buildDecisionPrompt(candidate);
 	const parseDecision = (val: unknown): AiDecision => {
 		const normalized = normalizeDecisionCandidate(val);
@@ -492,7 +542,7 @@ export async function runDecisionGate(
 		res = await runStructuredModel(
 			ai,
 			decisionModel,
-			DECISION_SYSTEM_PROMPT,
+			systemPrompt,
 			userPrompt,
 			DECISION_JSON_SCHEMA,
 			parseDecision,
@@ -510,7 +560,7 @@ export async function runDecisionGate(
 			res = await runStructuredModel(
 				ai,
 				decisionModel,
-				DECISION_SYSTEM_PROMPT,
+				systemPrompt,
 				userPrompt,
 				DECISION_JSON_SCHEMA,
 				parseDecision,
@@ -523,7 +573,7 @@ export async function runDecisionGate(
 			res = await runStructuredModel(
 				ai,
 				fallbackDecisionModel,
-				DECISION_SYSTEM_PROMPT,
+				systemPrompt,
 				userPrompt,
 				DECISION_JSON_SCHEMA,
 				parseDecision,
@@ -534,13 +584,13 @@ export async function runDecisionGate(
 	}
 
 	const decision = { ...res.data };
-	if (decision.exp_min_years !== null && decision.exp_min_years >= 3) {
+	if (decision.exp_min_years !== null && decision.exp_min_years >= maxExpYears) {
 		decision.verdict = "reject";
-		decision.reason = decision.reason || "Minimum years >= 3";
+		decision.reason = decision.reason || `Minimum years >= ${maxExpYears}`;
 	} else if (
 		decision.verdict === "accept" &&
-		decision.exp_max_years === 3 &&
-		(decision.exp_min_years ?? 0) < 3
+		decision.exp_max_years === maxExpYears &&
+		(decision.exp_min_years ?? 0) < maxExpYears
 	) {
 		decision.verdict = "stretch";
 	}
@@ -566,13 +616,16 @@ export interface ExtractionRunResult {
 function enforcePostExtractionGuards(
 	raw: AiJobExtraction,
 	candidate: ScrapeCandidateRow,
+	maxExpYears: number,
+	strictIndia: boolean,
 ): AiJobExtraction {
 	const out = { ...raw };
-	if (out.exp_min_years !== null && out.exp_min_years >= 3) {
+	if (out.exp_min_years !== null && out.exp_min_years >= maxExpYears) {
 		out.final_keep = false;
-		out.rejection_reason = out.rejection_reason || `Requires ${out.exp_min_years}+ years (>= 3)`;
+		out.rejection_reason =
+			out.rejection_reason || `Requires ${out.exp_min_years}+ years (>= ${maxExpYears})`;
 	}
-	if (out.exp_max_years === 3 && (out.exp_min_years ?? 0) < 3) {
+	if (out.exp_max_years === maxExpYears && (out.exp_min_years ?? 0) < maxExpYears) {
 		out.is_stretch = true;
 	}
 	if (
@@ -602,14 +655,20 @@ function enforcePostExtractionGuards(
 		}
 	}
 	if (
-		out.region_tag === "US" ||
-		isIneligibleLocationForIndia(candidate.raw_location, candidate.compressed_text) ||
-		isIneligibleLocationForIndia(out.location_clean, candidate.compressed_text)
+		strictIndia &&
+		(out.region_tag === "US" ||
+			isIneligibleLocationForIndia(candidate.raw_location, candidate.compressed_text) ||
+			isIneligibleLocationForIndia(out.location_clean, candidate.compressed_text))
 	) {
 		out.is_india_or_remote = false;
 		out.final_keep = false;
 		out.rejection_reason =
 			out.rejection_reason || "Location or restricted remote excludes India applicant";
+	} else if (
+		!strictIndia &&
+		isIneligibleLocationForIndia(out.location_clean, candidate.compressed_text)
+	) {
+		out.is_india_or_remote = false;
 	}
 	return out;
 }
@@ -618,8 +677,16 @@ export async function runSmartExtraction(
 	ai: Ai,
 	candidate: ScrapeCandidateRow,
 	decision: AiDecision,
-	options: { extractModel: string; fallbackModel: string },
+	options: {
+		extractModel: string;
+		fallbackModel: string;
+		maxExpYears?: number;
+		strictIndiaEligibility?: boolean;
+	},
 ): Promise<ExtractionRunResult> {
+	const maxExpYears = options.maxExpYears ?? 3;
+	const strictIndia = options.strictIndiaEligibility !== false;
+	const systemPrompt = buildExtractionSystemPrompt(maxExpYears, strictIndia);
 	const userPrompt = [
 		`Decision-Verdict: ${decision.verdict} (conf ${decision.confidence.toFixed(2)})`,
 		decision.exp_evidence ? `Decision-Evidence: ${decision.exp_evidence}` : null,
@@ -638,7 +705,7 @@ export async function runSmartExtraction(
 				`Extraction schema error: ${parsed.error.issues[0]?.message ?? "invalid"} | raw=${JSON.stringify(val).slice(0, 100)}`,
 			);
 		}
-		return enforcePostExtractionGuards(parsed.data, candidate);
+		return enforcePostExtractionGuards(parsed.data, candidate, maxExpYears, strictIndia);
 	};
 
 	const primaryMaxTokens = options.extractModel.includes("glm") ? 1100 : 460;
@@ -647,7 +714,7 @@ export async function runSmartExtraction(
 		const primary = await runStructuredModel(
 			ai,
 			options.extractModel,
-			EXTRACTION_SYSTEM_PROMPT,
+			systemPrompt,
 			userPrompt,
 			EXTRACTION_JSON_SCHEMA,
 			parseExtraction,
@@ -679,7 +746,7 @@ export async function runSmartExtraction(
 		const fallback = await runStructuredModel(
 			ai,
 			options.fallbackModel,
-			EXTRACTION_SYSTEM_PROMPT,
+			systemPrompt,
 			userPrompt,
 			EXTRACTION_JSON_SCHEMA,
 			parseExtraction,
@@ -703,7 +770,7 @@ export async function runSmartExtraction(
 		const relaxed = await runStructuredModel(
 			ai,
 			options.fallbackModel,
-			EXTRACTION_SYSTEM_PROMPT,
+			systemPrompt,
 			userPrompt,
 			EXTRACTION_JSON_SCHEMA,
 			parseExtraction,

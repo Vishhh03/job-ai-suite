@@ -14,11 +14,13 @@ import {
 } from "./auth/googleOAuth.ts";
 import {
 	deleteApplicationAndMarkNotJob,
+	getApplicationById,
 	getDashboardStats,
 	getOrCreateSettings,
 	listApplications,
 	listPendingNeedsReview,
 	resolveNeedsReview,
+	updateApplication,
 	updateSettings,
 	upsertActualNeuronUsage,
 } from "./db/repository.ts";
@@ -31,8 +33,13 @@ import {
 	syncD1ToGoogleSheets,
 } from "./sheets/googleSheets.ts";
 import { runEmailSync } from "./sync/engine.ts";
-import { approveNeedsReviewItem } from "./tracker/reconcile.ts";
-import { ApplicationStatusSchema } from "./types.ts";
+import {
+	approveNeedsReviewItem,
+	createOrUpdateManualApplication,
+	normalizeCompany,
+	normalizeRole,
+} from "./tracker/reconcile.ts";
+import { ApplicationStatusSchema, type ApplicationRow } from "./types.ts";
 import { renderDashboardPage, renderLoginPage } from "./ui/page.ts";
 import { logError, logInfo } from "./utils/logger.ts";
 
@@ -80,9 +87,60 @@ function htmlResponse(html: string, status = 200, headers: Record<string, string
 			"Cache-Control": "no-store",
 			"X-Frame-Options": "DENY",
 			"X-Content-Type-Options": "nosniff",
+			"Referrer-Policy": "strict-origin-when-cross-origin",
+			"Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 			...headers,
 		},
 	});
+}
+
+function filterApplicationsForExport(
+	applications: ApplicationRow[],
+	statusParam: string | null,
+	queryParam: string | null,
+): ApplicationRow[] {
+	const statusFilter = (statusParam || "ALL").trim();
+	const q = (queryParam || "").trim().toLowerCase();
+	if (statusFilter === "ALL" && !q) {
+		return applications;
+	}
+	return applications.filter((app) => {
+		const statusOk =
+			statusFilter === "ALL" ||
+			(statusFilter === "ACTIVE"
+				? app.status !== "Rejected" && app.status !== "Withdrawn"
+				: app.status === statusFilter);
+		if (!statusOk) return false;
+		if (!q) return true;
+		const hay = [
+			app.company,
+			app.role,
+			app.status,
+			app.source_ats ?? "",
+			app.location ?? "",
+			app.contact ?? "",
+			app.ai_summary ?? "",
+			app.user_notes ?? "",
+		]
+			.join(" ")
+			.toLowerCase();
+		return hay.includes(q);
+	});
+}
+
+async function trySyncConfiguredSheet(
+	env: Env,
+	spreadsheetId: string | null,
+	spreadsheetUrl: string | null,
+	context: Record<string, unknown>,
+): Promise<void> {
+	if (!spreadsheetId) return;
+	try {
+		const accessToken = await getValidGoogleAccessToken(env);
+		await syncD1ToGoogleSheets(env.DB, accessToken, spreadsheetId, spreadsheetUrl);
+	} catch (syncErr) {
+		logError("Failed to refresh Google Sheet after tracker mutation", syncErr, context);
+	}
 }
 
 export default {
@@ -90,6 +148,10 @@ export default {
 		const url = new URL(request.url);
 
 		try {
+			if ((url.pathname === "/" || url.pathname === "/health") && request.method === "HEAD") {
+				return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
+			}
+
 			if (url.pathname === "/health" && request.method === "GET") {
 				return Response.json({ ok: true });
 			}
@@ -228,6 +290,8 @@ export default {
 					lastSyncError: settings.last_sync_error,
 					backfillDays: settings.backfill_days,
 					backfillCompleted: settings.backfill_completed === 1,
+					gmailAccountIndex: settings.gmail_account_index ?? 0,
+					confidenceThreshold: settings.confidence_threshold ?? 0.7,
 					stats,
 				});
 			}
@@ -237,7 +301,12 @@ export default {
 					listApplications(env.DB),
 					listPendingNeedsReview(env.DB),
 				]);
-				const xlsxBytes = buildJobTrackerXlsx(applications, needsReview);
+				const filteredApps = filterApplicationsForExport(
+					applications,
+					url.searchParams.get("status"),
+					url.searchParams.get("q"),
+				);
+				const xlsxBytes = buildJobTrackerXlsx(filteredApps, needsReview);
 				const filename = `job-applications-${new Date().toISOString().slice(0, 10)}.xlsx`;
 				return new Response(new Uint8Array(xlsxBytes), {
 					status: 200,
@@ -265,6 +334,95 @@ export default {
 				);
 			}
 
+			if (url.pathname === "/applications" && request.method === "POST") {
+				const form = await request.formData();
+				const company = getFormText(form, "company").trim();
+				const role = getFormText(form, "role").trim();
+				const statusParsed = ApplicationStatusSchema.safeParse(
+					getFormText(form, "status", "Applied").trim(),
+				);
+				if (!company || !role || !statusParsed.success) {
+					return redirectWithNotice(
+						url.origin,
+						"err",
+						"Company, Role, and a valid Status are required to add an application.",
+					);
+				}
+				const created = await createOrUpdateManualApplication(env.DB, {
+					company,
+					role,
+					status: statusParsed.data,
+					appliedDate: getFormText(form, "applied_date").trim() || null,
+					sourceAts: getFormText(form, "source_ats").trim().slice(0, 80) || null,
+					location: getFormText(form, "location").trim().slice(0, 120) || null,
+					contact: getFormText(form, "contact").trim().slice(0, 160) || null,
+					summary: getFormText(form, "ai_summary").trim().slice(0, 300) || null,
+					userNotes: getFormText(form, "user_notes").trim().slice(0, 1000) || null,
+				});
+
+				const settings = await getOrCreateSettings(env.DB, defaultBackfillDays);
+				if (settings.encrypted_refresh_token && settings.spreadsheet_id) {
+					await trySyncConfiguredSheet(env, settings.spreadsheet_id, settings.spreadsheet_url, {
+						applicationId: created.applicationId,
+						action: "manual_add",
+					});
+				}
+
+				return redirectWithNotice(
+					url.origin,
+					"ok",
+					created.updatedExisting
+						? `Updated existing ${company} — ${role} entry.`
+						: `Added ${company} — ${role} to tracker.`,
+				);
+			}
+
+			const updateAppMatch = /^\/applications\/([a-zA-Z0-9_-]+)\/update$/.exec(url.pathname);
+			if (updateAppMatch && request.method === "POST") {
+				const [, appId] = updateAppMatch;
+				const existing = await getApplicationById(env.DB, appId);
+				if (!existing) {
+					return redirectWithNotice(url.origin, "warn", "Application not found.");
+				}
+
+				const form = await request.formData();
+				const company = getFormText(form, "company", existing.company).trim() || existing.company;
+				const role = getFormText(form, "role", existing.role).trim() || existing.role;
+				const statusParsed = ApplicationStatusSchema.safeParse(
+					getFormText(form, "status", existing.status).trim(),
+				);
+				if (!statusParsed.success) {
+					return redirectWithNotice(url.origin, "err", "Invalid application status.");
+				}
+
+				const location = getFormText(form, "location").trim().slice(0, 120) || null;
+				const sourceAts = getFormText(form, "source_ats").trim().slice(0, 80) || null;
+				const userNotes = getFormText(form, "user_notes").trim().slice(0, 1000) || null;
+				const todayYmd = new Date().toISOString().slice(0, 10);
+
+				await updateApplication(env.DB, appId, {
+					company,
+					normalized_company: normalizeCompany(company),
+					role,
+					normalized_role: normalizeRole(role),
+					status: statusParsed.data,
+					location,
+					source_ats: sourceAts,
+					user_notes: userNotes,
+					last_updated: statusParsed.data !== existing.status ? todayYmd : existing.last_updated,
+				});
+
+				const settings = await getOrCreateSettings(env.DB, defaultBackfillDays);
+				if (settings.encrypted_refresh_token && settings.spreadsheet_id) {
+					await trySyncConfiguredSheet(env, settings.spreadsheet_id, settings.spreadsheet_url, {
+						appId,
+						action: "manual_update",
+					});
+				}
+
+				return redirectWithNotice(url.origin, "ok", `Saved changes for ${company} — ${role}.`);
+			}
+
 			if (url.pathname === "/settings" && request.method === "POST") {
 				const currentSettings = await getOrCreateSettings(env.DB, defaultBackfillDays);
 				const form = await request.formData();
@@ -273,6 +431,29 @@ export default {
 				const backfillDays = Number.isFinite(rawDays)
 					? Math.max(1, Math.min(3650, rawDays))
 					: defaultBackfillDays;
+
+				if (action === "save_customization") {
+					const rawAcctIdx = Number.parseInt(getFormText(form, "gmail_account_index", "0"), 10);
+					const gmailAccountIndex = Number.isFinite(rawAcctIdx)
+						? Math.max(0, Math.min(9, rawAcctIdx))
+						: 0;
+					const rawConf = Number.parseFloat(getFormText(form, "confidence_threshold", "0.7"));
+					const confidenceThreshold = Number.isFinite(rawConf)
+						? Number(Math.max(0.5, Math.min(0.95, rawConf)).toFixed(2))
+						: 0.7;
+					const ignoredSenders = getFormText(form, "ignored_senders").trim().slice(0, 2000) || null;
+
+					await updateSettings(env.DB, {
+						gmail_account_index: gmailAccountIndex,
+						confidence_threshold: confidenceThreshold,
+						ignored_senders: ignoredSenders,
+					});
+					return redirectWithNotice(
+						url.origin,
+						"ok",
+						`Saved customization (Gmail u/${gmailAccountIndex}, confidence >= ${Math.round(confidenceThreshold * 100)}%).`,
+					);
+				}
 
 				if (action === "save_cf_token") {
 					const rawToken = getFormText(form, "cf_api_token").trim();
@@ -452,20 +633,10 @@ export default {
 				}
 
 				if (settings.encrypted_refresh_token && settings.spreadsheet_id) {
-					try {
-						const accessToken = await getValidGoogleAccessToken(env);
-						await syncD1ToGoogleSheets(
-							env.DB,
-							accessToken,
-							settings.spreadsheet_id,
-							settings.spreadsheet_url,
-						);
-					} catch (syncErr) {
-						logError("Failed to refresh Google Sheet after review action", syncErr, {
-							reviewId,
-							action,
-						});
-					}
+					await trySyncConfiguredSheet(env, settings.spreadsheet_id, settings.spreadsheet_url, {
+						reviewId,
+						action,
+					});
 				}
 
 				return redirectWithNotice(
@@ -484,19 +655,9 @@ export default {
 				}
 				const settings = await getOrCreateSettings(env.DB, defaultBackfillDays);
 				if (settings.encrypted_refresh_token && settings.spreadsheet_id) {
-					try {
-						const accessToken = await getValidGoogleAccessToken(env);
-						await syncD1ToGoogleSheets(
-							env.DB,
-							accessToken,
-							settings.spreadsheet_id,
-							settings.spreadsheet_url,
-						);
-					} catch (syncErr) {
-						logError("Failed to refresh Google Sheet after application removal", syncErr, {
-							appId,
-						});
-					}
+					await trySyncConfiguredSheet(env, settings.spreadsheet_id, settings.spreadsheet_url, {
+						appId,
+					});
 				}
 				return redirectWithNotice(
 					url.origin,
@@ -511,10 +672,7 @@ export default {
 				method: request.method,
 				path: url.pathname,
 			});
-			return Response.json(
-				{ error: error instanceof Error ? error.message : "Internal server error" },
-				{ status: 500 },
-			);
+			return Response.json({ error: "Internal server error" }, { status: 500 });
 		}
 	},
 

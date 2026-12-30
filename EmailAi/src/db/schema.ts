@@ -24,9 +24,10 @@ export async function ensureSchema(db: D1Database): Promise<void> {
 		await db.batch(statements.map((stmt) => db.prepare(stmt)));
 	}
 
-	const [settingsCols, neuronCols] = await Promise.all([
+	const [settingsCols, neuronCols, appCols] = await Promise.all([
 		getColumnNames(db, "app_settings"),
 		getColumnNames(db, "daily_neuron_usage"),
+		getColumnNames(db, "applications"),
 	]);
 
 	const alterStatements: string[] = [];
@@ -36,11 +37,27 @@ export async function ensureSchema(db: D1Database): Promise<void> {
 	if (!settingsCols.has("cf_account_id")) {
 		alterStatements.push("ALTER TABLE app_settings ADD COLUMN cf_account_id TEXT");
 	}
+	if (!settingsCols.has("gmail_account_index")) {
+		alterStatements.push(
+			"ALTER TABLE app_settings ADD COLUMN gmail_account_index INTEGER NOT NULL DEFAULT 0",
+		);
+	}
+	if (!settingsCols.has("confidence_threshold")) {
+		alterStatements.push(
+			"ALTER TABLE app_settings ADD COLUMN confidence_threshold REAL NOT NULL DEFAULT 0.7",
+		);
+	}
+	if (!settingsCols.has("ignored_senders")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ignored_senders TEXT");
+	}
 	if (!neuronCols.has("actual_neurons")) {
 		alterStatements.push("ALTER TABLE daily_neuron_usage ADD COLUMN actual_neurons REAL");
 	}
 	if (!neuronCols.has("actual_synced_at")) {
 		alterStatements.push("ALTER TABLE daily_neuron_usage ADD COLUMN actual_synced_at TEXT");
+	}
+	if (!appCols.has("user_notes")) {
+		alterStatements.push("ALTER TABLE applications ADD COLUMN user_notes TEXT");
 	}
 
 	if (alterStatements.length > 0) {

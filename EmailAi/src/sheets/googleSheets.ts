@@ -3,6 +3,7 @@ import {
 	listDirtyApplications,
 	listPendingNeedsReview,
 	markApplicationsSynced,
+	saveApplicationNotesFromSheet,
 	updateSettings,
 } from "../db/repository.ts";
 import type { ApplicationRow, NeedsReviewRow } from "../types.ts";
@@ -371,6 +372,14 @@ export async function syncD1ToGoogleSheets(
 	}
 
 	const allApps = await listApplications(db);
+	for (const app of allApps) {
+		const sheetNote = userNotesById.get(app.id);
+		if (sheetNote && !app.user_notes) {
+			await saveApplicationNotesFromSheet(db, app.id, sheetNote);
+			app.user_notes = sheetNote;
+		}
+	}
+
 	const d1Ids = new Set(allApps.map((a) => a.id));
 	const hasStaleSheetRows = [...rowById.keys()].some((sheetId) => !d1Ids.has(sheetId));
 
@@ -393,7 +402,7 @@ export async function syncD1ToGoogleSheets(
 					body: JSON.stringify({
 						values: allApps.map((app) => [
 							...toAppColumnsAJ(app),
-							userNotesById.get(app.id) ?? "",
+							userNotesById.get(app.id) ?? app.user_notes ?? "",
 							app.gmail_link ?? "",
 						]),
 					}),
@@ -420,6 +429,12 @@ export async function syncD1ToGoogleSheets(
 						range: `'${APPLICATIONS_TAB}'!A${existingRowNumber}:J${existingRowNumber}`,
 						values: [toAppColumnsAJ(app)],
 					});
+					if (app.user_notes !== null && app.user_notes !== (userNotesById.get(app.id) ?? "")) {
+						updates.push({
+							range: `'${APPLICATIONS_TAB}'!K${existingRowNumber}:K${existingRowNumber}`,
+							values: [[app.user_notes]],
+						});
+					}
 					updates.push({
 						range: `'${APPLICATIONS_TAB}'!L${existingRowNumber}:L${existingRowNumber}`,
 						values: [[app.gmail_link ?? ""]],
@@ -427,7 +442,7 @@ export async function syncD1ToGoogleSheets(
 					syncedIds.push(app.id);
 				}
 			} else {
-				toAppend.push([...toAppColumnsAJ(app), "", app.gmail_link ?? ""]);
+				toAppend.push([...toAppColumnsAJ(app), app.user_notes ?? "", app.gmail_link ?? ""]);
 				syncedIds.push(app.id);
 			}
 		}
@@ -444,7 +459,7 @@ export async function syncD1ToGoogleSheets(
 					}),
 				},
 			);
-			updatedCount = updates.length / 2;
+			updatedCount = syncedIds.filter((id) => rowById.has(id)).length;
 		}
 
 		if (toAppend.length > 0) {

@@ -43,6 +43,11 @@ describe("Crypto, Auth, Routes, and .xlsx export", () => {
 	});
 
 	it("protects private endpoints and allows authenticated owner access including .xlsx download", async () => {
+		const headHealthRes = await exports.default.fetch("https://example.com/health", {
+			method: "HEAD",
+		});
+		expect(headHealthRes.status).toBe(200);
+
 		const healthRes = await exports.default.fetch("https://example.com/health");
 		expect(healthRes.status).toBe(200);
 		expect(await healthRes.json()).toEqual({ ok: true });
@@ -325,5 +330,89 @@ describe("Crypto, Auth, Routes, and .xlsx export", () => {
 
 		const settings = await getOrCreateSettings(env.DB);
 		expect(settings.cf_account_id).toBe("0123456789abcdef0123456789abcdef");
+	});
+
+	it("supports manual application add, inline status/notes edits, customization settings, and filtered .xlsx export", async () => {
+		const validSession = await signPayload(
+			{ email: "applicant@gmail.com", exp: Date.now() + 60_000 },
+			env.SESSION_SECRET,
+		);
+		const authHeaders = {
+			Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(validSession)}`,
+			Origin: "https://example.com",
+		};
+
+		const addForm = new FormData();
+		addForm.set("company", "Linear");
+		addForm.set("role", "Product Engineer");
+		addForm.set("status", "Applied");
+		addForm.set("applied_date", "2026-12-20");
+		addForm.set("source_ats", "Referral");
+		addForm.set("location", "Remote");
+		addForm.set("user_notes", "Referred by Alex — follow up Friday");
+
+		const addRes = await exports.default.fetch("https://example.com/applications", {
+			method: "POST",
+			redirect: "manual",
+			headers: authHeaders,
+			body: addForm,
+		});
+		expect(addRes.status).toBe(303);
+
+		const dashboardRes = await exports.default.fetch("https://example.com/", {
+			headers: { Cookie: authHeaders.Cookie },
+		});
+		const dashboardHtml = await dashboardRes.text();
+		expect(dashboardHtml).toContain("Linear");
+		expect(dashboardHtml).toContain("Referred by Alex");
+
+		const appIdMatch = /data-app-id="(app_[a-z0-9]+)"/.exec(dashboardHtml);
+		expect(appIdMatch?.[1]).toBeTruthy();
+		const appId = appIdMatch![1];
+
+		const editForm = new FormData();
+		editForm.set("company", "Linear");
+		editForm.set("role", "Product Engineer");
+		editForm.set("status", "Interviewing");
+		editForm.set("location", "Remote");
+		editForm.set("source_ats", "Referral");
+		editForm.set("user_notes", "System design round scheduled Tuesday");
+
+		const editRes = await exports.default.fetch(`https://example.com/applications/${appId}/update`, {
+			method: "POST",
+			redirect: "manual",
+			headers: authHeaders,
+			body: editForm,
+		});
+		expect(editRes.status).toBe(303);
+
+		const xlsxRes = await exports.default.fetch(
+			"https://example.com/export.xlsx?status=Interviewing&q=linear",
+			{ headers: { Cookie: authHeaders.Cookie } },
+		);
+		expect(xlsxRes.status).toBe(200);
+		const unzipped = unzipSync(new Uint8Array(await xlsxRes.arrayBuffer()));
+		const sheet1Xml = strFromU8(unzipped["xl/worksheets/sheet1.xml"]);
+		expect(sheet1Xml).toContain("Linear");
+		expect(sheet1Xml).toContain("System design round scheduled Tuesday");
+
+		const customForm = new FormData();
+		customForm.set("action", "save_customization");
+		customForm.set("gmail_account_index", "2");
+		customForm.set("confidence_threshold", "0.80");
+		customForm.set("ignored_senders", "spam@noisyjobs.example, digest.example.org");
+
+		const customRes = await exports.default.fetch("https://example.com/settings", {
+			method: "POST",
+			redirect: "manual",
+			headers: authHeaders,
+			body: customForm,
+		});
+		expect(customRes.status).toBe(303);
+
+		const updatedSettings = await getOrCreateSettings(env.DB);
+		expect(updatedSettings.gmail_account_index).toBe(2);
+		expect(updatedSettings.confidence_threshold).toBe(0.8);
+		expect(updatedSettings.ignored_senders).toContain("noisyjobs.example");
 	});
 });

@@ -78,10 +78,11 @@ async function fetchParsedGmailMessageOrSkipDeleted(
 		subject?: string | null;
 		snippet?: string | null;
 	},
+	gmailAccountIndex = 0,
 ): Promise<ParsedGmailMessage | null> {
 	try {
 		const rawMsg = await getGmailMessage(accessToken, msg.id);
-		return parseGmailMessage(rawMsg, ownerEmail);
+		return parseGmailMessage(rawMsg, ownerEmail, 4500, gmailAccountIndex);
 	} catch (err) {
 		if (err instanceof GmailMessageNotFoundError) {
 			logWarn("Skipping Gmail message that no longer exists (404)", { messageId: msg.id });
@@ -295,12 +296,15 @@ export async function runEmailSync(env: Env, trigger: "cron" | "manual"): Promis
 				accessToken,
 				settings.owner_email,
 				{ id: msgId },
+				settings.gmail_account_index ?? 0,
 			);
 			if (!parsed) {
 				prefilterSkipped++;
 				continue;
 			}
-			const prefilter = prefilterGmailMessage(parsed);
+			const prefilter = prefilterGmailMessage(parsed, {
+				ignoredSenders: settings.ignored_senders,
+			});
 
 			if (!prefilter.processWithAi) {
 				prefilterSkipped++;
@@ -378,6 +382,7 @@ export async function runEmailSync(env: Env, trigger: "cron" | "manual"): Promis
 						subject: pending.subject,
 						snippet: pending.raw_snippet,
 					},
+					settings.gmail_account_index ?? 0,
 				);
 				if (!fetched) {
 					continue;
@@ -406,7 +411,9 @@ export async function runEmailSync(env: Env, trigger: "cron" | "manual"): Promis
 				neuronsUsedRun += aiRes.estimatedNeurons;
 				aiProcessed++;
 
-				const outcome = await applyExtractionToTracker(env.DB, parsed, aiRes.extraction);
+				const outcome = await applyExtractionToTracker(env.DB, parsed, aiRes.extraction, {
+					confidenceThreshold: settings.confidence_threshold ?? 0.7,
+				});
 				if (outcome.disposition === "applied_logged") applicationsLogged++;
 				if (outcome.disposition === "needs_review") needsReviewAdded++;
 

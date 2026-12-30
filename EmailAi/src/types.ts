@@ -85,6 +85,9 @@ export interface AppSettingsRow {
 	sync_started_at: string | null;
 	cf_account_id: string | null;
 	encrypted_cf_api_token: string | null;
+	gmail_account_index: number;
+	confidence_threshold: number;
+	ignored_senders: string | null;
 	created_at: string;
 	updated_at: string;
 }
@@ -103,6 +106,7 @@ export interface ApplicationRow {
 	location: string | null;
 	contact: string | null;
 	ai_summary: string | null;
+	user_notes: string | null;
 	gmail_thread_id: string | null;
 	gmail_link: string | null;
 	confidence: number;

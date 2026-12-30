@@ -17,6 +17,21 @@ function escapeHtml(value: string): string {
 		.replace(/'/g, "&#39;");
 }
 
+function safeExternalUrl(raw: string | null | undefined): string | null {
+	if (!raw) return null;
+	const trimmed = raw.trim();
+	return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+const STATUS_SORT_ORDER: Record<string, number> = {
+	Applied: 1,
+	Assessment: 2,
+	Interviewing: 3,
+	Offer: 4,
+	Rejected: 5,
+	Withdrawn: 6,
+};
+
 function companyInitials(company: string): string {
 	const parts = company
 		.trim()
@@ -92,6 +107,10 @@ const ICON_SORT = `<svg class="sort-icon" width="13" height="13" viewBox="0 0 16
 	<path class="sort-down" d="M4.75 9.75L8 13L11.25 9.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
+const ICON_PLUS = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+	<path d="M8 3.25V12.75M3.25 8H12.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+</svg>`;
+
 function statusBadgeMeta(status: string): { cls: string; icon: string } {
 	switch (status) {
 		case "Offer":
@@ -135,6 +154,7 @@ function renderNotice(notice?: { type: "ok" | "err" | "warn"; text: string } | n
 	return `<div class="alert alert-${notice.type}"${roleAttr}>
 		<span class="alert-icon">${icon}</span>
 		<div class="alert-body">${escapeHtml(notice.text)}</div>
+		<button type="button" class="alert-close" aria-label="Dismiss notification">&times;</button>
 	</div>`;
 }
 
@@ -344,6 +364,7 @@ export function renderDashboardPage(input: {
 						${needsReview
 							.map((item) => {
 								const idSafe = escapeHtml(item.id);
+								const reviewGmailHref = safeExternalUrl(item.gmail_link);
 								return `<article class="review-item">
 									<div class="review-top">
 										<div>
@@ -359,11 +380,15 @@ export function renderDashboardPage(input: {
 												<time datetime="${escapeHtml(item.email_date)}">${escapeHtml(item.email_date.slice(0, 10))}</time> · ${escapeHtml(item.direction)} · ${escapeHtml(item.sender)}
 											</div>
 										</div>
-										<a class="btn btn-sm" href="${escapeHtml(item.gmail_link)}" target="_blank" rel="noopener noreferrer">
-											<span>Open in Gmail</span>
-											<span class="visually-hidden"> for ${escapeHtml(item.subject)}</span>
-											${ICON_EXTERNAL}
-										</a>
+										${
+											reviewGmailHref
+												? `<a class="btn btn-sm" href="${escapeHtml(reviewGmailHref)}" target="_blank" rel="noopener noreferrer">
+														<span>Open in Gmail</span>
+														<span class="visually-hidden"> for ${escapeHtml(item.subject)}</span>
+														${ICON_EXTERNAL}
+													</a>`
+												: ""
+										}
 									</div>
 									<p class="review-reason"><strong>Reason:</strong> ${escapeHtml(item.reason)}</p>
 									<form class="review-form" method="post" action="/review/${idSafe}/approve" aria-labelledby="rev-subject-${idSafe}">
@@ -400,7 +425,7 @@ export function renderDashboardPage(input: {
 
 	const appRowsHtml =
 		applications.length === 0
-			? `<tr><td colspan="7"><div class="empty-state"><strong>No job applications tracked yet.</strong><br/>Click <strong>Sync Now</strong> above to scan your last ${settings.backfill_days} days of Gmail and populate your Google Sheet.</div></td></tr>`
+			? `<tr><td colspan="7"><div class="empty-state"><strong>No job applications tracked yet.</strong><br/>Click <strong>Sync Now</strong> above to scan your last ${settings.backfill_days} days of Gmail, or click <strong>Add Application</strong> to log one manually.</div></td></tr>`
 			: applications
 					.map((app) => {
 						const searchBlob = [
@@ -411,16 +436,20 @@ export function renderDashboardPage(input: {
 							app.location ?? "",
 							app.contact ?? "",
 							app.ai_summary ?? "",
+							app.user_notes ?? "",
 						]
 							.join(" ")
 							.toLowerCase();
 						const badge = statusBadgeMeta(app.status);
 						const appLabel = `${app.company} — ${app.role}`;
+						const gmailHref = safeExternalUrl(app.gmail_link);
+						const statusRank = STATUS_SORT_ORDER[app.status] ?? 99;
 
 						return `<tr
 							data-company="${escapeHtml(app.company)}"
 							data-role="${escapeHtml(app.role)}"
 							data-status="${escapeHtml(app.status)}"
+							data-statusrank="${statusRank}"
 							data-applied="${escapeHtml(app.applied_date)}"
 							data-updated="${escapeHtml(app.last_updated)}"
 							data-search="${escapeHtml(searchBlob)}"
@@ -437,6 +466,7 @@ export function renderDashboardPage(input: {
 							<td data-label="Role">
 								<div class="role-title">${escapeHtml(app.role)}</div>
 								${app.ai_summary ? `<div class="summary-sub">${escapeHtml(app.ai_summary)}</div>` : ""}
+								${app.user_notes ? `<div class="note-sub">Note: ${escapeHtml(app.user_notes)}</div>` : ""}
 							</td>
 							<td data-label="Status">
 								<span class="badge ${badge.cls}">${badge.icon}<span>${escapeHtml(app.status)}</span></span>
@@ -452,9 +482,23 @@ export function renderDashboardPage(input: {
 							</td>
 							<td data-label="Actions">
 								<div class="row-actions">
+									<button
+										type="button"
+										class="btn btn-sm btn-quiet js-edit-app-btn"
+										data-app-id="${escapeHtml(app.id)}"
+										data-company="${escapeHtml(app.company)}"
+										data-role="${escapeHtml(app.role)}"
+										data-status="${escapeHtml(app.status)}"
+										data-location="${escapeHtml(app.location ?? "")}"
+										data-source="${escapeHtml(app.source_ats ?? "")}"
+										data-notes="${escapeHtml(app.user_notes ?? "")}"
+									>
+										<span>Edit</span>
+										<span class="visually-hidden"> ${escapeHtml(appLabel)}</span>
+									</button>
 									${
-										app.gmail_link
-											? `<a class="btn btn-sm btn-quiet" href="${escapeHtml(app.gmail_link)}" target="_blank" rel="noopener noreferrer"><span>Thread</span><span class="visually-hidden"> for ${escapeHtml(appLabel)}</span>${ICON_EXTERNAL}</a>`
+										gmailHref
+											? `<a class="btn btn-sm btn-quiet" href="${escapeHtml(gmailHref)}" target="_blank" rel="noopener noreferrer"><span>Thread</span><span class="visually-hidden"> for ${escapeHtml(appLabel)}</span>${ICON_EXTERNAL}</a>`
 											: ""
 									}
 									<form
@@ -488,6 +532,8 @@ export function renderDashboardPage(input: {
 				</tr>`
 			: "";
 
+	const safeSpreadsheetUrl = safeExternalUrl(settings.spreadsheet_url);
+
 	const topbar = `
 <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
 <header class="topbar">
@@ -507,18 +553,18 @@ export function renderDashboardPage(input: {
 				<button id="sync-btn" class="btn btn-primary" type="submit">Sync Now</button>
 			</form>
 			${
-				settings.spreadsheet_url
-					? `<a class="btn" href="${escapeHtml(settings.spreadsheet_url)}" target="_blank" rel="noopener noreferrer"><span>Open Sheet</span>${ICON_EXTERNAL}</a>`
+				safeSpreadsheetUrl
+					? `<a class="btn" href="${escapeHtml(safeSpreadsheetUrl)}" target="_blank" rel="noopener noreferrer"><span>Open Sheet</span>${ICON_EXTERNAL}</a>`
 					: ""
 			}
-			<a class="btn" href="/export.xlsx">Export .xlsx</a>
+			<a id="export-xlsx-link" class="btn" href="/export.xlsx">Export .xlsx</a>
 			<button id="menu-trigger" type="button" class="btn btn-quiet menu-trigger" popovertarget="workspace-menu" aria-expanded="false" aria-label="Workspace menu">
 				${ICON_MENU}
 				<span>Menu</span>
 			</button>
 			<div id="workspace-menu" class="workspace-menu" popover="auto">
 				${renderThemeButton("menu-item")}
-				<a class="menu-item" href="#settings-section">Sheet &amp; backfill settings</a>
+				<a class="menu-item" href="#settings-section">Sheet &amp; customization settings</a>
 				<div class="menu-divider" role="separator"></div>
 				<form class="inline-form" method="post" action="/auth/logout">
 					<button class="menu-item" type="submit">Sign Out</button>
@@ -602,6 +648,10 @@ export function renderDashboardPage(input: {
 				<h2 id="apps-heading" class="panel-title">Applications (${applications.length})</h2>
 				<p class="panel-desc" id="visible-count">${applications.length} of ${applications.length} shown</p>
 			</div>
+			<button id="open-add-app-btn" class="btn btn-primary btn-sm" type="button">
+				${ICON_PLUS}
+				<span>Add Application</span>
+			</button>
 		</div>
 
 		<search class="filter-toolbar">
@@ -615,8 +665,9 @@ export function renderDashboardPage(input: {
 					autocorrect="off"
 					autocapitalize="none"
 					spellcheck="false"
-					placeholder="Search company, role, source, location..."
+					placeholder="Search company, role, notes, location..."
 				/>
+				<kbd class="kbd-hint" aria-hidden="true">/</kbd>
 			</div>
 		</search>
 
@@ -667,12 +718,12 @@ export function renderDashboardPage(input: {
 	<section id="settings-section" class="panel">
 		<div class="panel-header">
 			<div>
-				<h2 id="settings-heading" class="panel-title">Google Sheet &amp; Backfill Settings</h2>
-				<p class="panel-desc">Manage the linked spreadsheet destination and Gmail lookback window.</p>
+				<h2 id="settings-heading" class="panel-title">Google Sheet, Customization &amp; Backfill</h2>
+				<p class="panel-desc">Manage spreadsheet sync, Gmail account links, AI confidence thresholds, and sender exclusions.</p>
 			</div>
 			${
-				settings.spreadsheet_url
-					? `<a class="btn btn-sm" href="${escapeHtml(settings.spreadsheet_url)}" target="_blank" rel="noopener noreferrer"><span>Open Connected Sheet</span>${ICON_EXTERNAL}</a>`
+				safeSpreadsheetUrl
+					? `<a class="btn btn-sm" href="${escapeHtml(safeSpreadsheetUrl)}" target="_blank" rel="noopener noreferrer"><span>Open Connected Sheet</span>${ICON_EXTERNAL}</a>`
 					: `<span class="field-hint">A formatted Google Sheet is auto-created on your first Sync.</span>`
 			}
 		</div>
@@ -793,10 +844,144 @@ export function renderDashboardPage(input: {
 				</div>
 			</fieldset>
 		</form>
+
+		<form method="post" action="/settings" class="cf-analytics-form" aria-labelledby="customization-legend">
+			<fieldset class="settings-fieldset">
+				<legend id="customization-legend">Inbox &amp; AI Customization</legend>
+				<div class="settings-grid">
+					<div class="field">
+						<label for="confidence_threshold">Auto-log AI confidence threshold</label>
+						<p id="conf-help" class="field-hint">Detections below this threshold are held in <strong>Needs Review</strong> (default <code>0.70</code>).</p>
+						<input
+							id="confidence_threshold"
+							class="input-days"
+							type="number"
+							name="confidence_threshold"
+							min="0.50"
+							max="0.95"
+							step="0.05"
+							value="${(settings.confidence_threshold ?? 0.7).toFixed(2)}"
+							aria-describedby="conf-help"
+						/>
+					</div>
+					<div class="field">
+						<label for="gmail_account_index">Gmail browser account slot (u/0 &ndash; u/9)</label>
+						<p id="gmail-slot-help" class="field-hint">Choose which signed-in Chrome/Gmail slot <strong>Thread</strong> links open (<code>0</code> for primary).</p>
+						<input
+							id="gmail_account_index"
+							class="input-days"
+							type="number"
+							inputmode="numeric"
+							name="gmail_account_index"
+							min="0"
+							max="9"
+							value="${settings.gmail_account_index ?? 0}"
+							aria-describedby="gmail-slot-help"
+						/>
+					</div>
+				</div>
+				<div class="field">
+					<label for="ignored_senders">Custom ignored senders or domains (0 Neurons)</label>
+					<p id="ignore-help" class="field-hint">Comma or newline-separated addresses or domains skipped deterministically before calling Workers AI.</p>
+					<textarea
+						id="ignored_senders"
+						name="ignored_senders"
+						rows="2"
+						aria-describedby="ignore-help"
+						placeholder="alerts@example.com, noisyboard.io"
+					>${escapeHtml(settings.ignored_senders ?? "")}</textarea>
+				</div>
+				<div class="settings-actions">
+					<button class="btn btn-primary btn-sm" type="submit" name="action" value="save_customization">Save Customization</button>
+				</div>
+			</fieldset>
+		</form>
 	</section>
 
+	<dialog id="add-app-dialog" class="dialog-wide" closedby="any" aria-labelledby="add-app-title">
+		<h2 id="add-app-title" class="dialog-title">Add Job Application</h2>
+		<p class="dialog-body">Log a portal, referral, or offline application directly to D1 and Google Sheets.</p>
+		<form method="post" action="/applications" class="dialog-form">
+			<div class="settings-grid">
+				<div class="field">
+					<label for="add-company">Company</label>
+					<input id="add-company" type="text" name="company" required placeholder="Stripe" />
+				</div>
+				<div class="field">
+					<label for="add-role">Role</label>
+					<input id="add-role" type="text" name="role" required placeholder="Backend Engineer" />
+				</div>
+				<div class="field">
+					<label for="add-status">Status</label>
+					<select id="add-status" name="status">
+						${APPLICATION_STATUSES.map((st) => `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`).join("")}
+					</select>
+				</div>
+				<div class="field">
+					<label for="add-date">Applied Date</label>
+					<input id="add-date" type="date" name="applied_date" value="${new Date().toISOString().slice(0, 10)}" />
+				</div>
+				<div class="field">
+					<label for="add-source">Source / ATS</label>
+					<input id="add-source" type="text" name="source_ats" placeholder="Company Portal, Referral, LinkedIn..." />
+				</div>
+				<div class="field">
+					<label for="add-location">Location</label>
+					<input id="add-location" type="text" name="location" placeholder="Bengaluru / Remote" />
+				</div>
+			</div>
+			<div class="field">
+				<label for="add-notes">User Notes (synced to Sheet &amp; .xlsx)</label>
+				<textarea id="add-notes" name="user_notes" rows="2" placeholder="Recruiter contact, referral link, or interview prep notes..."></textarea>
+			</div>
+			<div class="dialog-actions">
+				<button class="btn" type="button" data-close-dialog="add-app-dialog">Cancel</button>
+				<button class="btn btn-primary" type="submit">Add Application</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog id="edit-app-dialog" class="dialog-wide" closedby="any" aria-labelledby="edit-app-title">
+		<h2 id="edit-app-title" class="dialog-title">Edit Application</h2>
+		<p class="dialog-body">Update stage, role details, or notes — synced with D1, Google Sheets, and .xlsx export.</p>
+		<form id="edit-app-form" method="post" action="/applications/placeholder/update" class="dialog-form">
+			<div class="settings-grid">
+				<div class="field">
+					<label for="edit-company">Company</label>
+					<input id="edit-company" type="text" name="company" required />
+				</div>
+				<div class="field">
+					<label for="edit-role">Role</label>
+					<input id="edit-role" type="text" name="role" required />
+				</div>
+				<div class="field">
+					<label for="edit-status">Status</label>
+					<select id="edit-status" name="status">
+						${APPLICATION_STATUSES.map((st) => `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`).join("")}
+					</select>
+				</div>
+				<div class="field">
+					<label for="edit-location">Location</label>
+					<input id="edit-location" type="text" name="location" placeholder="Remote / Hybrid" />
+				</div>
+				<div class="field">
+					<label for="edit-source">Source / ATS</label>
+					<input id="edit-source" type="text" name="source_ats" placeholder="Greenhouse, Referral..." />
+				</div>
+			</div>
+			<div class="field">
+				<label for="edit-notes">User Notes</label>
+				<textarea id="edit-notes" name="user_notes" rows="3" placeholder="Add interview dates, compensation range, or follow-up notes..."></textarea>
+			</div>
+			<div class="dialog-actions">
+				<button class="btn" type="button" data-close-dialog="edit-app-dialog">Cancel</button>
+				<button class="btn btn-primary" type="submit">Save Changes</button>
+			</div>
+		</form>
+	</dialog>
+
 	<dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
-		<h1 id="confirm-title" class="dialog-title">Confirm removal</h1>
+		<h2 id="confirm-title" class="dialog-title">Confirm removal</h2>
 		<p id="confirm-desc" class="dialog-body">Remove this application from your tracker?</p>
 		<form method="dialog" class="dialog-actions">
 			<button class="btn" value="cancel" autofocus>Keep</button>

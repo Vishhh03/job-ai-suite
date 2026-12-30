@@ -139,7 +139,7 @@ export function buildJobTrackerXlsx(
 		app.location ?? "",
 		app.contact ?? "",
 		app.ai_summary ?? "",
-		"",
+		app.user_notes ?? "",
 		app.gmail_link ?? "",
 	]);
 

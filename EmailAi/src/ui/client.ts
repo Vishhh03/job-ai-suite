@@ -46,6 +46,24 @@ export const CLIENT_SCRIPT = `
 		}
 	});
 
+	for (const closeBtn of Array.from(document.querySelectorAll(".alert-close"))) {
+		closeBtn.addEventListener("click", () => {
+			const alertBox = closeBtn.closest(".alert");
+			if (alertBox instanceof HTMLElement) {
+				alertBox.hidden = true;
+			}
+		});
+	}
+
+	try {
+		const cleanUrl = new URL(window.location.href);
+		if (cleanUrl.searchParams.has("notice") || cleanUrl.searchParams.has("noticeType")) {
+			cleanUrl.searchParams.delete("notice");
+			cleanUrl.searchParams.delete("noticeType");
+			window.history.replaceState(null, "", cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+		}
+	} catch {}
+
 	const menuTrigger = document.getElementById("menu-trigger");
 	const workspaceMenu = document.getElementById("workspace-menu");
 	if (menuTrigger && workspaceMenu) {
@@ -80,6 +98,27 @@ export const CLIENT_SCRIPT = `
 	const statusRegion = document.getElementById("table-status");
 	const emptyFilterRow = document.getElementById("empty-filter-row");
 	const resetFilterBtn = document.getElementById("reset-filters");
+	const exportXlsxLink = document.getElementById("export-xlsx-link");
+
+	document.addEventListener("keydown", (event) => {
+		if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+		const target = event.target;
+		if (
+			target instanceof HTMLElement &&
+			(target.tagName === "INPUT" ||
+				target.tagName === "TEXTAREA" ||
+				target.tagName === "SELECT" ||
+				target.isContentEditable)
+		) {
+			return;
+		}
+		if (document.querySelector("dialog[open]")) return;
+		if (searchInput instanceof HTMLInputElement) {
+			event.preventDefault();
+			searchInput.focus();
+			searchInput.select();
+		}
+	});
 
 	if (table && tableBody) {
 		const rows = Array.from(tableBody.querySelectorAll("tr[data-company]"));
@@ -89,6 +128,23 @@ export const CLIENT_SCRIPT = `
 		let sortKey = "applied";
 		let sortAsc = false;
 		let announceTimer = 0;
+
+		try {
+			const initParams = new URLSearchParams(window.location.search);
+			const initStatus = initParams.get("status");
+			const initQuery = initParams.get("q");
+			if (initStatus && pills.some((p) => p.getAttribute("data-status-filter") === initStatus)) {
+				activeStatus = initStatus;
+				for (const p of pills) {
+					const active = p.getAttribute("data-status-filter") === activeStatus;
+					p.classList.toggle("active", active);
+					p.setAttribute("aria-pressed", String(active));
+				}
+			}
+			if (initQuery && searchInput instanceof HTMLInputElement) {
+				searchInput.value = initQuery;
+			}
+		} catch {}
 
 		const moveRow = Object.hasOwn(Element.prototype, "moveBefore")
 			? (row) => tableBody.moveBefore(row, null)
@@ -116,10 +172,30 @@ export const CLIENT_SCRIPT = `
 		};
 
 		const compareRows = (a, b) => {
+			if (sortKey === "status") {
+				const ar = Number.parseInt(a.dataset.statusrank || "99", 10);
+				const br = Number.parseInt(b.dataset.statusrank || "99", 10);
+				if (ar !== br) return sortAsc ? ar - br : br - ar;
+			}
 			const av = (a.dataset[sortKey] || "").trim();
 			const bv = (b.dataset[sortKey] || "").trim();
 			const cmp = collator.compare(av, bv);
 			return sortAsc ? cmp : -cmp;
+		};
+
+		const syncFilterUrlAndExport = (query) => {
+			const params = new URLSearchParams();
+			if (activeStatus !== "ALL") params.set("status", activeStatus);
+			if (query) params.set("q", query);
+			const qs = params.toString();
+			if (exportXlsxLink instanceof HTMLAnchorElement) {
+				exportXlsxLink.href = qs ? "/export.xlsx?" + qs : "/export.xlsx";
+				exportXlsxLink.textContent = qs ? "Export Filtered .xlsx" : "Export .xlsx";
+			}
+			try {
+				const nextUrl = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
+				window.history.replaceState(null, "", nextUrl);
+			} catch {}
 		};
 
 		const applyFilterAndSort = ({ animate = false, announceMessage = "", immediateAnnounce = false } = {}) => {
@@ -177,6 +253,8 @@ export const CLIENT_SCRIPT = `
 			if (countLabel) {
 				countLabel.textContent = visible.length + " of " + rows.length + " shown";
 			}
+
+			syncFilterUrlAndExport(query);
 
 			if (announceMessage) {
 				announceStatus(announceMessage, immediateAnnounce);
@@ -259,6 +337,83 @@ export const CLIENT_SCRIPT = `
 				searchInput?.focus();
 			});
 		}
+
+		if (activeStatus !== "ALL" || (searchInput instanceof HTMLInputElement && searchInput.value)) {
+			applyFilterAndSort();
+		}
+	}
+
+	const installDialogLightDismiss = (dialog) => {
+		if (!(dialog instanceof HTMLDialogElement) || "closedBy" in HTMLDialogElement.prototype) {
+			return;
+		}
+		const outside = (e) => {
+			const r = dialog.getBoundingClientRect();
+			return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+		};
+		let pressedOutside = false;
+		dialog.addEventListener("pointerdown", (e) => {
+			pressedOutside = outside(e);
+		});
+		dialog.addEventListener("pointerup", (e) => {
+			if (pressedOutside && outside(e)) {
+				dialog.close();
+			}
+		});
+	};
+
+	for (const closeBtn of Array.from(document.querySelectorAll("[data-close-dialog]"))) {
+		closeBtn.addEventListener("click", () => {
+			const dialogId = closeBtn.getAttribute("data-close-dialog");
+			const dialog = dialogId ? document.getElementById(dialogId) : null;
+			if (dialog instanceof HTMLDialogElement) {
+				dialog.close();
+			}
+		});
+	}
+
+	const addAppDialog = document.getElementById("add-app-dialog");
+	const openAddAppBtn = document.getElementById("open-add-app-btn");
+	if (addAppDialog instanceof HTMLDialogElement && openAddAppBtn) {
+		installDialogLightDismiss(addAppDialog);
+		openAddAppBtn.addEventListener("click", () => {
+			addAppDialog.showModal();
+			const firstInput = document.getElementById("add-company");
+			if (firstInput instanceof HTMLInputElement) {
+				firstInput.focus();
+			}
+		});
+	}
+
+	const editAppDialog = document.getElementById("edit-app-dialog");
+	const editAppForm = document.getElementById("edit-app-form");
+	if (editAppDialog instanceof HTMLDialogElement && editAppForm instanceof HTMLFormElement) {
+		installDialogLightDismiss(editAppDialog);
+		for (const btn of Array.from(document.querySelectorAll(".js-edit-app-btn"))) {
+			btn.addEventListener("click", () => {
+				if (!(btn instanceof HTMLElement)) return;
+				const appId = btn.dataset.appId || "";
+				if (!appId) return;
+				editAppForm.action = "/applications/" + encodeURIComponent(appId) + "/update";
+				const setVal = (id, val) => {
+					const el = document.getElementById(id);
+					if (
+						el instanceof HTMLInputElement ||
+						el instanceof HTMLSelectElement ||
+						el instanceof HTMLTextAreaElement
+					) {
+						el.value = val;
+					}
+				};
+				setVal("edit-company", btn.dataset.company || "");
+				setVal("edit-role", btn.dataset.role || "");
+				setVal("edit-status", btn.dataset.status || "Applied");
+				setVal("edit-location", btn.dataset.location || "");
+				setVal("edit-source", btn.dataset.source || "");
+				setVal("edit-notes", btn.dataset.notes || "");
+				editAppDialog.showModal();
+			});
+		}
 	}
 
 	const confirmDialog = document.getElementById("confirm-dialog");
@@ -268,21 +423,7 @@ export const CLIENT_SCRIPT = `
 	let pendingForm = null;
 
 	if (confirmDialog instanceof HTMLDialogElement) {
-		if (!("closedBy" in HTMLDialogElement.prototype)) {
-			const outside = (e, dialog) => {
-				const r = dialog.getBoundingClientRect();
-				return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-			};
-			let pressedOutside = false;
-			confirmDialog.addEventListener("pointerdown", (e) => {
-				pressedOutside = outside(e, confirmDialog);
-			});
-			confirmDialog.addEventListener("pointerup", (e) => {
-				if (pressedOutside && outside(e, confirmDialog)) {
-					confirmDialog.close();
-				}
-			});
-		}
+		installDialogLightDismiss(confirmDialog);
 
 		confirmDialog.addEventListener("close", () => {
 			const result = confirmDialog.returnValue;

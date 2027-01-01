@@ -57,6 +57,11 @@ export interface SettingsPatch {
 	sync_started_at?: string | null;
 	cf_account_id?: string | null;
 	encrypted_cf_api_token?: string | null;
+	ai_provider?: string;
+	ai_base_url?: string | null;
+	encrypted_ai_api_key?: string | null;
+	ai_primary_model?: string | null;
+	ai_fallback_model?: string | null;
 	gmail_account_index?: number;
 	confidence_threshold?: number;
 	ignored_senders?: string | null;
@@ -79,6 +84,11 @@ const ALLOWED_SETTINGS_KEYS: ReadonlyArray<keyof SettingsPatch> = [
 	"sync_started_at",
 	"cf_account_id",
 	"encrypted_cf_api_token",
+	"ai_provider",
+	"ai_base_url",
+	"encrypted_ai_api_key",
+	"ai_primary_model",
+	"ai_fallback_model",
 	"gmail_account_index",
 	"confidence_threshold",
 	"ignored_senders",

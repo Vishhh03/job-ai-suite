@@ -16,6 +16,8 @@ const customDomain = readEnv("CLOUDFLARE_CUSTOM_DOMAIN");
 const accountId = readEnv("CLOUDFLARE_ACCOUNT_ID");
 const primaryModel = readEnv("AI_PRIMARY_MODEL") || "@cf/meta/llama-4-scout-17b-16e-instruct";
 const fallbackModel = readEnv("AI_FALLBACK_MODEL") || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const aiProvider = readEnv("AI_PROVIDER");
+const aiBaseUrl = readEnv("AI_BASE_URL");
 
 export default defineConfig({
 	worker: {
@@ -40,6 +42,8 @@ export default defineConfig({
 		env: {
 			DB: bindings.d1(d1Id ? { name: d1Name, id: d1Id } : { name: d1Name }),
 			AI: bindings.ai(),
+			AI_PROVIDER: aiProvider ? bindings.text(aiProvider) : undefined,
+			AI_BASE_URL: aiBaseUrl ? bindings.text(aiBaseUrl) : undefined,
 			AI_PRIMARY_MODEL: bindings.text(primaryModel),
 			AI_FALLBACK_MODEL: bindings.text(fallbackModel),
 			DEFAULT_BACKFILL_DAYS: bindings.text("60"),

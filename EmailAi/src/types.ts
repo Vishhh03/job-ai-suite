@@ -53,6 +53,18 @@ export const AiExtractionSchema = z.object({
 
 export type AiExtraction = z.infer<typeof AiExtractionSchema>;
 
+export const BUILTIN_AI_PROVIDERS = [
+	"workers-ai",
+	"gemini",
+	"openai",
+	"anthropic",
+	"openai-compatible",
+] as const;
+
+export type BuiltinAiProviderId = (typeof BUILTIN_AI_PROVIDERS)[number];
+
+export const AiProviderIdSchema = z.enum(BUILTIN_AI_PROVIDERS);
+
 export type EmailDirection = "inbox" | "sent";
 
 export type SyncStatus = "idle" | "running" | "ok" | "partial_budget" | "error";
@@ -85,6 +97,11 @@ export interface AppSettingsRow {
 	sync_started_at: string | null;
 	cf_account_id: string | null;
 	encrypted_cf_api_token: string | null;
+	ai_provider: string;
+	ai_base_url: string | null;
+	encrypted_ai_api_key: string | null;
+	ai_primary_model: string | null;
+	ai_fallback_model: string | null;
 	gmail_account_index: number;
 	confidence_threshold: number;
 	ignored_senders: string | null;

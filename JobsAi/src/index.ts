@@ -3,6 +3,7 @@ import {
 	reconcileActualNeurons,
 	resolveCloudflareAnalyticsConfig,
 } from "./ai/cloudflareAnalytics.ts";
+import { resolveJobsAiRuntime, resolveProviderApiKey, type AiKeySource } from "./ai/providers.ts";
 import { encryptSecretValue } from "./auth/crypto.ts";
 import {
 	buildLogoutCookie,
@@ -28,7 +29,13 @@ import { ensureSchema } from "./db/schema.ts";
 import { buildJobsExportXlsx } from "./export/xlsx.ts";
 import { syncAppliedFromEmailAi } from "./sync/emailAiSync.ts";
 import { triggerScrapeRun } from "./sync/orchestrator.ts";
-import { AdapterTypeSchema, JobStatusSchema, type JobRow } from "./types.ts";
+import {
+	AdapterTypeSchema,
+	AiProviderIdSchema,
+	JobStatusSchema,
+	type BuiltinAiProviderId,
+	type JobRow,
+} from "./types.ts";
 import { renderJobsBoardPage } from "./ui/page.ts";
 import { logError, logInfo } from "./utils/logger.ts";
 
@@ -215,10 +222,25 @@ export default {
 				const settings = await getOrCreateSettings(env.DB);
 				const excludeUs = settings.strict_india_eligibility !== 0;
 				let cfConfigSource: "env" | "settings" | null = null;
+				let aiProvider: BuiltinAiProviderId = "workers-ai";
+				let aiBaseUrl = "";
+				let aiDecisionModel = "";
+				let aiExtractModel = "";
+				let aiFallbackModel = "";
+				let aiKeySource: AiKeySource = "none";
 				if (session) {
+					const aiRuntime = await resolveJobsAiRuntime(env, settings);
+					aiProvider = aiRuntime.providerId;
+					aiBaseUrl = aiRuntime.baseUrl ?? "";
+					aiDecisionModel = aiRuntime.decisionModel;
+					aiExtractModel = aiRuntime.extractModel;
+					aiFallbackModel = aiRuntime.fallbackModel;
+					aiKeySource = aiRuntime.keySource;
 					const [cfConfig] = await Promise.all([
 						resolveCloudflareAnalyticsConfig(env, settings),
-						reconcileActualNeurons(env, settings, todayUtc),
+						aiRuntime.usesWorkersAi
+							? reconcileActualNeurons(env, settings, todayUtc)
+							: Promise.resolve(undefined),
 						syncAppliedFromEmailAi(env.DB, env.EMAILAI_DB).catch(() => undefined),
 					]);
 					cfConfigSource = cfConfig?.source ?? null;
@@ -247,6 +269,12 @@ export default {
 							? settings.cf_account_id?.trim() || env.CLOUDFLARE_ACCOUNT_ID?.trim() || ""
 							: "",
 						cfTokenSource: cfConfigSource,
+						aiProvider,
+						aiBaseUrl,
+						aiDecisionModel,
+						aiExtractModel,
+						aiFallbackModel,
+						aiKeySource,
 						notice,
 					}),
 					200,
@@ -323,8 +351,11 @@ export default {
 			if (url.pathname === "/api/admin/status" && request.method === "GET") {
 				const todayUtc = new Date().toISOString().slice(0, 10);
 				const settings = await getOrCreateSettings(env.DB);
+				const aiRuntime = await resolveJobsAiRuntime(env, settings);
 				const excludeUs = settings.strict_india_eligibility !== 0;
-				await reconcileActualNeurons(env, settings, todayUtc);
+				if (aiRuntime.usesWorkersAi) {
+					await reconcileActualNeurons(env, settings, todayUtc);
+				}
 				const [metrics, runs] = await Promise.all([
 					getDashboardMetrics(env.DB, todayUtc, { excludeUs }),
 					listRecentScrapeRuns(env.DB, 5),
@@ -339,6 +370,11 @@ export default {
 					strictIndiaEligibility: settings.strict_india_eligibility !== 0,
 					defaultRegionFilter: settings.default_region_filter,
 					includeStretchByDefault: settings.include_stretch_by_default !== 0,
+					aiProvider: aiRuntime.providerId,
+					aiDecisionModel: aiRuntime.decisionModel,
+					aiExtractModel: aiRuntime.extractModel,
+					aiFallbackModel: aiRuntime.fallbackModel,
+					aiKeySource: aiRuntime.keySource,
 					metrics,
 					recentRuns: runs,
 				});
@@ -491,6 +527,92 @@ export default {
 						url.origin,
 						"ok",
 						`Saved candidate profile (< ${maxExpYears} yrs, ${strictIndia ? "India + Eligible Remote" : "All Regions"}, default view: ${defaultRegionFilter}).`,
+					);
+				}
+
+				if (action === "save_ai_provider") {
+					const rawProvider = getFormText(form, "ai_provider", "workers-ai").trim().toLowerCase();
+					const providerParsed = AiProviderIdSchema.safeParse(rawProvider);
+					if (!providerParsed.success) {
+						return redirectWithNotice(url.origin, "err", "Unsupported AI provider selected.");
+					}
+					const provider = providerParsed.data;
+					const rawBaseUrl = getFormText(form, "ai_base_url").trim().slice(0, 300);
+					if (rawBaseUrl && !isSafeHttpUrl(rawBaseUrl)) {
+						return redirectWithNotice(
+							url.origin,
+							"err",
+							"AI Base URL must start with http:// or https://.",
+						);
+					}
+					const effectiveBaseUrl = rawBaseUrl || env.AI_BASE_URL?.trim() || "";
+					if (provider === "openai-compatible" && !effectiveBaseUrl) {
+						return redirectWithNotice(
+							url.origin,
+							"err",
+							"OpenAI-Compatible provider requires a Base URL.",
+						);
+					}
+
+					const rawKey = getFormText(form, "ai_api_key").trim();
+					const encryptedKey = rawKey
+						? await encryptSecretValue(rawKey, env.SESSION_SECRET)
+						: settings.encrypted_ai_api_key;
+					const resolvedKey = await resolveProviderApiKey(provider, env, {
+						...settings,
+						encrypted_ai_api_key: encryptedKey,
+					});
+					if (
+						(provider === "gemini" || provider === "openai" || provider === "anthropic") &&
+						!resolvedKey.apiKey
+					) {
+						return redirectWithNotice(
+							url.origin,
+							"err",
+							`Provide an API key for ${provider} (or configure its Worker secret).`,
+						);
+					}
+
+					const decisionModel = getFormText(form, "ai_decision_model").trim().slice(0, 160) || null;
+					const extractModel = getFormText(form, "ai_extract_model").trim().slice(0, 160) || null;
+					const fallbackModel = getFormText(form, "ai_fallback_model").trim().slice(0, 160) || null;
+					await updateSettings(env.DB, {
+						ai_provider: provider,
+						ai_base_url: rawBaseUrl || null,
+						encrypted_ai_api_key: encryptedKey ?? null,
+						ai_decision_model: decisionModel,
+						ai_extract_model: extractModel,
+						ai_fallback_model: fallbackModel,
+					});
+					return redirectWithNotice(
+						url.origin,
+						"ok",
+						`Saved AI provider (${provider}${extractModel ? ` · ${extractModel}` : ""}).`,
+					);
+				}
+
+				if (action === "clear_ai_api_key") {
+					const activeProvider = AiProviderIdSchema.safeParse(settings.ai_provider);
+					const nextEnvCheck = activeProvider.success
+						? await resolveProviderApiKey(activeProvider.data, env, {
+								...settings,
+								encrypted_ai_api_key: null,
+							})
+						: { apiKey: "" };
+					const resetToWorkers =
+						settings.ai_provider !== "workers-ai" &&
+						settings.ai_provider !== "openai-compatible" &&
+						!nextEnvCheck.apiKey;
+					await updateSettings(env.DB, {
+						encrypted_ai_api_key: null,
+						...(resetToWorkers ? { ai_provider: "workers-ai" } : {}),
+					});
+					return redirectWithNotice(
+						url.origin,
+						"ok",
+						resetToWorkers
+							? "Removed stored AI API key and switched back to Cloudflare Workers AI."
+							: "Removed stored AI API key.",
 					);
 				}
 

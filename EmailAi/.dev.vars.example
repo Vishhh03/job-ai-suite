@@ -10,3 +10,13 @@ ALLOWED_EMAIL=you@gmail.com
 # (can also be configured from the web Settings UI after deploying)
 # CLOUDFLARE_ACCOUNT_ID=your-32-char-cloudflare-account-id
 # CLOUDFLARE_API_TOKEN=your-cloudflare-account-analytics-read-token
+
+# Optional: configure external / BYOK AI providers instead of (or alongside) Workers AI
+# Supported AI_PROVIDER values: workers-ai (default), gemini, openai, anthropic, openai-compatible
+# AI_PROVIDER=gemini
+# GEMINI_API_KEY=your-google-ai-studio-key
+# OPENAI_API_KEY=sk-...
+# ANTHROPIC_API_KEY=sk-ant-...
+# AI_BASE_URL=https://openrouter.ai/api/v1
+# AI_API_KEY=your-compatible-endpoint-key
+

@@ -86,6 +86,18 @@ export const AiJobExtractionSchema = z.object({
 
 export type AiJobExtraction = z.infer<typeof AiJobExtractionSchema>;
 
+export const BUILTIN_AI_PROVIDERS = [
+	"workers-ai",
+	"gemini",
+	"openai",
+	"anthropic",
+	"openai-compatible",
+] as const;
+
+export type BuiltinAiProviderId = (typeof BUILTIN_AI_PROVIDERS)[number];
+
+export const AiProviderIdSchema = z.enum(BUILTIN_AI_PROVIDERS);
+
 export type RunStatus = "idle" | "running" | "ok" | "partial_budget" | "error";
 
 export type SeenDisposition =
@@ -110,6 +122,12 @@ export interface AppSettingsRow {
 	run_started_at: string | null;
 	cf_account_id: string | null;
 	encrypted_cf_api_token: string | null;
+	ai_provider: string;
+	ai_base_url: string | null;
+	encrypted_ai_api_key: string | null;
+	ai_decision_model: string | null;
+	ai_extract_model: string | null;
+	ai_fallback_model: string | null;
 	include_stretch_by_default: number;
 	default_region_filter: string;
 	max_exp_years: number;

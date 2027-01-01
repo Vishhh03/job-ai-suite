@@ -45,6 +45,26 @@ export async function ensureSchema(db: D1Database): Promise<void> {
 			"ALTER TABLE app_settings ADD COLUMN strict_india_eligibility INTEGER NOT NULL DEFAULT 1",
 		);
 	}
+	if (!settingsCols.has("ai_provider")) {
+		alterStatements.push(
+			"ALTER TABLE app_settings ADD COLUMN ai_provider TEXT NOT NULL DEFAULT 'workers-ai'",
+		);
+	}
+	if (!settingsCols.has("ai_base_url")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ai_base_url TEXT");
+	}
+	if (!settingsCols.has("encrypted_ai_api_key")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN encrypted_ai_api_key TEXT");
+	}
+	if (!settingsCols.has("ai_decision_model")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ai_decision_model TEXT");
+	}
+	if (!settingsCols.has("ai_extract_model")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ai_extract_model TEXT");
+	}
+	if (!settingsCols.has("ai_fallback_model")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ai_fallback_model TEXT");
+	}
 	if (!usageCols.has("actual_neurons")) {
 		alterStatements.push("ALTER TABLE daily_usage ADD COLUMN actual_neurons REAL");
 	}

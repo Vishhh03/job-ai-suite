@@ -4,6 +4,7 @@ import {
 	runDecisionGate,
 	runSmartExtraction,
 } from "../ai/decisionPipeline.ts";
+import { resolveJobsAiRuntime } from "../ai/providers.ts";
 import {
 	batchEnqueueScrapeCandidates,
 	batchMarkCandidateStages,
@@ -424,21 +425,19 @@ export async function processAiDecisionBatch(
 ): Promise<AiBatchStepStats> {
 	const limit = batchSize ?? (Number.parseInt(env.MAX_CANDIDATES_PER_BATCH || "10", 10) || 10);
 	const softLimit = Number.parseInt(env.DAILY_NEURON_SOFT_LIMIT || "5500", 10) || 5500;
-	const decisionModel = env.AI_DECISION_MODEL || "@cf/ibm-granite/granite-4.0-h-micro";
-	const extractModel = env.AI_EXTRACT_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
-	const fallbackModel = env.AI_FALLBACK_MODEL || "@cf/meta/llama-3.2-3b-instruct";
 
 	const utcDate = utcToday();
 	const [usage, settings] = await Promise.all([
 		getDailyUsage(env.DB, utcDate),
 		getOrCreateSettings(env.DB),
 	]);
+	const aiRuntime = await resolveJobsAiRuntime(env, settings);
 	const profile = {
 		maxExpYears: settings.max_exp_years ?? 3,
 		strictIndiaEligibility: settings.strict_india_eligibility !== 0,
 	};
 	const effectiveStartNeurons = Math.max(usage.estimated_neurons, usage.actual_neurons ?? 0);
-	if (effectiveStartNeurons >= softLimit) {
+	if (aiRuntime.usesWorkersAi && effectiveStartNeurons >= softLimit) {
 		return {
 			processed: 0,
 			accepted: 0,
@@ -460,6 +459,9 @@ export async function processAiDecisionBatch(
 			hasMore: false,
 		};
 	}
+	if (!aiRuntime.configured) {
+		throw new Error(aiRuntime.configError || "Selected AI provider is not configured.");
+	}
 
 	const sourceMap = new Map<string, SourceRow | null>();
 	let processed = 0;
@@ -470,7 +472,7 @@ export async function processAiDecisionBatch(
 	let runningTotalNeurons = effectiveStartNeurons;
 
 	for (const cand of candidates) {
-		if (runningTotalNeurons >= softLimit) {
+		if (aiRuntime.usesWorkersAi && runningTotalNeurons >= softLimit) {
 			budgetPaused = true;
 			break;
 		}
@@ -506,10 +508,10 @@ export async function processAiDecisionBatch(
 
 		try {
 			const decisionRes = await runDecisionGate(
-				env.AI,
+				aiRuntime.registry,
 				cand,
-				decisionModel,
-				fallbackModel,
+				aiRuntime.decisionModel,
+				aiRuntime.fallbackModel,
 				profile,
 			);
 			processed++;
@@ -548,9 +550,9 @@ export async function processAiDecisionBatch(
 			}
 
 			// Stage 3 Smart Extraction runs ONLY on accepted / stretch / uncertain candidates.
-			const extractRes = await runSmartExtraction(env.AI, cand, d, {
-				extractModel,
-				fallbackModel,
+			const extractRes = await runSmartExtraction(aiRuntime.registry, cand, d, {
+				extractModel: aiRuntime.extractModel,
+				fallbackModel: aiRuntime.fallbackModel,
 				maxExpYears: profile.maxExpYears,
 				strictIndiaEligibility: profile.strictIndiaEligibility,
 			});
@@ -706,8 +708,11 @@ export async function finalizeScrapeRun(
 	await releaseRunLock(env.DB, totals.status, totals.errorSummary);
 
 	const settings = await getOrCreateSettings(env.DB);
+	const aiRuntime = await resolveJobsAiRuntime(env, settings);
 	await Promise.all([
-		reconcileActualNeurons(env, settings, utcToday(), { force: true }).catch(() => undefined),
+		aiRuntime.usesWorkersAi
+			? reconcileActualNeurons(env, settings, utcToday(), { force: true }).catch(() => undefined)
+			: Promise.resolve(undefined),
 		syncAppliedFromEmailAi(env.DB, env.EMAILAI_DB).catch(() => undefined),
 	]);
 }

@@ -1,8 +1,11 @@
+import type { AiKeySource } from "../ai/providers.ts";
 import type { DashboardStats } from "../db/repository.ts";
 import {
 	APPLICATION_STATUSES,
+	BUILTIN_AI_PROVIDERS,
 	type AppSettingsRow,
 	type ApplicationRow,
+	type BuiltinAiProviderId,
 	type NeedsReviewRow,
 } from "../types.ts";
 import { CLIENT_SCRIPT, POPOVER_POLYFILL_SCRIPT, THEME_INIT_SCRIPT } from "./client.ts";
@@ -299,6 +302,11 @@ export function renderDashboardPage(input: {
 	dailyNeuronSoftLimit: number;
 	cfAccountId?: string;
 	cfTokenSource?: "env" | "settings" | null;
+	aiProvider?: BuiltinAiProviderId;
+	aiBaseUrl?: string;
+	aiPrimaryModel?: string;
+	aiFallbackModel?: string;
+	aiKeySource?: AiKeySource;
 	notice?: { type: "ok" | "err" | "warn"; text: string } | null;
 }): string {
 	const {
@@ -310,6 +318,11 @@ export function renderDashboardPage(input: {
 		dailyNeuronSoftLimit,
 		cfAccountId = "",
 		cfTokenSource = null,
+		aiProvider = "workers-ai",
+		aiBaseUrl = "",
+		aiPrimaryModel = "",
+		aiFallbackModel = "",
+		aiKeySource = "none",
 		notice,
 	} = input;
 
@@ -893,6 +906,96 @@ export function renderDashboardPage(input: {
 				</div>
 				<div class="settings-actions">
 					<button class="btn btn-primary btn-sm" type="submit" name="action" value="save_customization">Save Customization</button>
+				</div>
+			</fieldset>
+		</form>
+
+		<form method="post" action="/settings" class="cf-analytics-form" aria-labelledby="ai-provider-legend">
+			<fieldset class="settings-fieldset">
+				<legend id="ai-provider-legend">AI Provider &amp; Model Routing</legend>
+				<div class="settings-head-row">
+					<span class="field-hint">${
+						aiProvider === "workers-ai"
+							? 'Active: <code class="nowrap">workers-ai</code> (uses built-in Cloudflare Neurons binding).'
+							: aiKeySource === "env"
+								? `Active: <code class="nowrap">${escapeHtml(aiProvider)}</code> using Worker secret API key.`
+								: aiKeySource === "settings"
+									? `Active: <code class="nowrap">${escapeHtml(aiProvider)}</code> using AES-256-GCM encrypted key.`
+									: `Active: <code class="nowrap">${escapeHtml(aiProvider)}</code> (no stored key configured).`
+					}</span>
+					<span class="badge ${aiProvider === "workers-ai" || aiKeySource !== "none" ? "badge-offer" : "badge-closed"}">${escapeHtml(aiProvider)}</span>
+				</div>
+				<div class="settings-grid">
+					<div class="field">
+						<label for="ai_provider">AI Provider</label>
+						<select id="ai_provider" name="ai_provider">
+							${BUILTIN_AI_PROVIDERS.map(
+								(p) =>
+									`<option value="${escapeHtml(p)}"${aiProvider === p ? " selected" : ""}>${escapeHtml(p)}</option>`,
+							).join("")}
+						</select>
+					</div>
+					<div class="field">
+						<label for="ai_base_url">Custom Base URL (optional)</label>
+						<input
+							id="ai_base_url"
+							type="url"
+							name="ai_base_url"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							value="${escapeHtml(aiBaseUrl)}"
+							placeholder="Required for openai-compatible (e.g. https://openrouter.ai/api/v1)"
+						/>
+					</div>
+					<div class="field">
+						<label for="ai_primary_model">Primary Model (supports provider:model)</label>
+						<input
+							id="ai_primary_model"
+							type="text"
+							name="ai_primary_model"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							value="${escapeHtml(settings.ai_primary_model ?? "")}"
+							placeholder="${escapeHtml(aiPrimaryModel || "Default for provider")}"
+						/>
+					</div>
+					<div class="field">
+						<label for="ai_fallback_model">Fallback / Escalation Model</label>
+						<input
+							id="ai_fallback_model"
+							type="text"
+							name="ai_fallback_model"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							value="${escapeHtml(settings.ai_fallback_model ?? "")}"
+							placeholder="${escapeHtml(aiFallbackModel || "Default for provider")}"
+						/>
+					</div>
+				</div>
+				<div class="field">
+					<label for="ai_api_key">Provider API Key (encrypted at rest for BYOK providers)</label>
+					<div class="settings-actions">
+						<input
+							id="ai_api_key"
+							class="input-grow"
+							type="password"
+							name="ai_api_key"
+							autocomplete="off"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							placeholder="${aiKeySource !== "none" ? "Paste new key to replace stored/env key" : "Paste Gemini, OpenAI, Anthropic, or compatible API key"}"
+						/>
+						<button class="btn btn-primary btn-sm" type="submit" name="action" value="save_ai_provider">Save AI Provider</button>
+						${
+							aiKeySource === "settings"
+								? `<button class="btn btn-sm btn-danger" type="submit" name="action" value="clear_ai_api_key">Clear Key</button>`
+								: ""
+						}
+					</div>
 				</div>
 			</fieldset>
 		</form>

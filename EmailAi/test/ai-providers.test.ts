@@ -456,10 +456,7 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 			}
 			if (url.includes("values:batchGet")) {
 				return Response.json({
-					valueRanges: [
-						{ values: [["ID", "Company"]] },
-						{ values: [["Review ID", "Email Date"]] },
-					],
+					valueRanges: [{ values: [["ID", "Company"]] }, { values: [["Review ID", "Email Date"]] }],
 				});
 			}
 			if (url.includes("A2%3AL") || url.includes("A2:L")) {

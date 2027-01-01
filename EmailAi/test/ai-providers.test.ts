@@ -367,7 +367,7 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 			.run();
 		await env.DB.prepare(
 			`UPDATE app_settings
-			 SET owner_email = ?, encrypted_refresh_token = ?, encrypted_access_token = ?, access_token_expires_at = ?, backfill_completed = 1, gmail_history_id = '9000'
+			 SET owner_email = ?, encrypted_refresh_token = ?, encrypted_access_token = ?, access_token_expires_at = ?, spreadsheet_id = ?, spreadsheet_url = ?, backfill_completed = 1, gmail_history_id = '9000'
 			 WHERE id = 1`,
 		)
 			.bind(
@@ -375,6 +375,8 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 				settings.encrypted_ai_api_key,
 				settings.encrypted_ai_api_key,
 				Date.now() + 3_600_000,
+				"sheet_byok_1234567890",
+				"https://docs.google.com/spreadsheets/d/sheet_byok_1234567890",
 			)
 			.run();
 
@@ -441,6 +443,35 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 					],
 					usage: { prompt_tokens: 200, completion_tokens: 55 },
 				});
+			}
+			if (url.includes("sheets.googleapis.com/v4/spreadsheets/sheet_byok_1234567890?")) {
+				return Response.json({
+					spreadsheetId: "sheet_byok_1234567890",
+					spreadsheetUrl: "https://docs.google.com/spreadsheets/d/sheet_byok_1234567890",
+					sheets: [
+						{ properties: { sheetId: 0, title: "Applications" } },
+						{ properties: { sheetId: 1, title: "Needs Review" } },
+					],
+				});
+			}
+			if (url.includes("values:batchGet")) {
+				return Response.json({
+					valueRanges: [
+						{ values: [["ID", "Company"]] },
+						{ values: [["Review ID", "Email Date"]] },
+					],
+				});
+			}
+			if (url.includes("A2%3AL") || url.includes("A2:L")) {
+				return Response.json({ values: [] });
+			}
+			if (
+				url.includes(":append") ||
+				url.includes(":clear") ||
+				url.includes("values:batchUpdate") ||
+				url.includes("Needs%20Review")
+			) {
+				return Response.json({ updates: { updatedRows: 1 } });
 			}
 			throw new Error(`Unexpected fetch in BYOK sync test: ${url}`);
 		};

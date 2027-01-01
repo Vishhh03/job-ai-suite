@@ -259,10 +259,7 @@ export interface ExperienceExtractionHint {
 	maxYearsObserved: number | null;
 }
 
-export function analyzeExperienceHints(
-	text: string,
-	maxExpYears = 3,
-): ExperienceExtractionHint {
+export function analyzeExperienceHints(text: string, maxExpYears = 3): ExperienceExtractionHint {
 	if (!text) {
 		return {
 			ranges: [],

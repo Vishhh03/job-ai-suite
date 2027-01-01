@@ -479,7 +479,7 @@ export async function createOrUpdateManualApplication(
 			contact: input.contact?.trim() || existing.contact,
 			ai_summary: input.summary?.trim() || existing.ai_summary,
 			user_notes:
-				input.userNotes !== undefined ? input.userNotes.trim() || null : existing.user_notes,
+				input.userNotes !== undefined ? input.userNotes?.trim() || null : existing.user_notes,
 			confidence: 1.0,
 		});
 		return { applicationId: existing.id, updatedExisting: true };

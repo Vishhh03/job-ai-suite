@@ -150,11 +150,10 @@ export function extractRawJsonCandidate(rawOutput: unknown): unknown {
 			}
 			if (Array.isArray(content)) {
 				const joined = content
-					.map((part) =>
-						part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
-							? (part as { text: string }).text
-							: "",
-					)
+					.map((part) => {
+						const item = part && typeof part === "object" ? (part as { text?: unknown }) : null;
+						return typeof item?.text === "string" ? item.text : "";
+					})
 					.join("");
 				if (joined.trim()) {
 					return parseJsonText(joined);
@@ -400,10 +399,8 @@ export function normalizeGeminiModelId(model: string): string {
 }
 
 function resolveGeminiInteractionsEndpoint(baseUrl: string | undefined): string {
-	const cleaned = (baseUrl?.trim() || "https://generativelanguage.googleapis.com").replace(
-		/\/+$/,
-		"",
-	);
+	const rawBase = baseUrl?.trim() || "https://generativelanguage.googleapis.com";
+	const cleaned = rawBase.replace(/\/+$/, "");
 	if (cleaned.endsWith("/interactions")) {
 		return cleaned;
 	}
@@ -658,8 +655,9 @@ export class AiProviderRegistry {
 		const normalized = providerId.trim().toLowerCase();
 		const adapter = this.adapters.get(normalized);
 		if (!adapter) {
+			const registered = this.listProviders().join(", ") || "none";
 			throw new Error(
-				`AI provider "${normalized}" is not registered or missing credentials (registered: ${this.listProviders().join(", ") || "none"})`,
+				`AI provider "${normalized}" is not registered or missing credentials (registered: ${registered})`,
 			);
 		}
 		return adapter;
@@ -775,10 +773,9 @@ export async function resolveProviderApiKey(
 	}
 
 	try {
-		const decrypted = (
-			await decryptSecretValue(settings.encrypted_ai_api_key, env.SESSION_SECRET)
-		).trim();
-		return decrypted ? { apiKey: decrypted, source: "settings" } : { apiKey: "", source: "none" };
+		const decrypted = await decryptSecretValue(settings.encrypted_ai_api_key, env.SESSION_SECRET);
+		const trimmed = decrypted.trim();
+		return trimmed ? { apiKey: trimmed, source: "settings" } : { apiKey: "", source: "none" };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		logWarn("Failed to decrypt stored AI provider API key", { providerId, error: message });
@@ -828,26 +825,25 @@ export async function resolveEmailAiRuntime(
 	}
 
 	const keyRes = await resolveProviderApiKey(providerId, env, settings);
+	const customBaseUrl = baseUrl || undefined;
 
-	// Register secondary providers configured via environment secrets so hybrid `<provider>:<model>` works.
-	const geminiKey =
-		providerId === "gemini" ? keyRes.apiKey : env.GEMINI_API_KEY?.trim() || "";
+	// Register secondary providers configured via env secrets so `<provider>:<model>` works.
+	const geminiKey = providerId === "gemini" ? keyRes.apiKey : env.GEMINI_API_KEY?.trim() || "";
 	if (geminiKey) {
 		registry.register(
 			createGeminiAdapter({
 				apiKey: geminiKey,
-				baseUrl: providerId === "gemini" ? baseUrl ?? undefined : undefined,
+				baseUrl: providerId === "gemini" ? customBaseUrl : undefined,
 			}),
 		);
 	}
 
-	const openaiKey =
-		providerId === "openai" ? keyRes.apiKey : env.OPENAI_API_KEY?.trim() || "";
+	const openaiKey = providerId === "openai" ? keyRes.apiKey : env.OPENAI_API_KEY?.trim() || "";
 	if (openaiKey) {
 		registry.register(
 			createOpenAiAdapter({
 				apiKey: openaiKey,
-				baseUrl: providerId === "openai" ? baseUrl ?? undefined : undefined,
+				baseUrl: providerId === "openai" ? customBaseUrl : undefined,
 				providerId: "openai",
 				isCompatibleEndpoint: false,
 			}),
@@ -860,13 +856,12 @@ export async function resolveEmailAiRuntime(
 		registry.register(
 			createAnthropicAdapter({
 				apiKey: anthropicKey,
-				baseUrl: providerId === "anthropic" ? baseUrl ?? undefined : undefined,
+				baseUrl: providerId === "anthropic" ? customBaseUrl : undefined,
 			}),
 		);
 	}
 
-	const compatBase =
-		providerId === "openai-compatible" ? baseUrl : env.AI_BASE_URL?.trim() || null;
+	const compatBase = providerId === "openai-compatible" ? baseUrl : env.AI_BASE_URL?.trim() || null;
 	if (compatBase) {
 		const compatKey =
 			providerId === "openai-compatible" ? keyRes.apiKey : env.AI_API_KEY?.trim() || "";

@@ -40,11 +40,7 @@ import {
 	normalizeCompany,
 	normalizeRole,
 } from "./tracker/reconcile.ts";
-import {
-	AiProviderIdSchema,
-	ApplicationStatusSchema,
-	type ApplicationRow,
-} from "./types.ts";
+import { AiProviderIdSchema, ApplicationStatusSchema, type ApplicationRow } from "./types.ts";
 import { renderDashboardPage, renderLoginPage } from "./ui/page.ts";
 import { logError, logInfo } from "./utils/logger.ts";
 

@@ -16,6 +16,8 @@ import { ensureSchema } from "../src/db/schema.ts";
 import { runEmailSync } from "../src/sync/engine.ts";
 import type { ParsedGmailMessage } from "../src/types.ts";
 
+type FetchMock = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
 function toBase64Url(text: string): string {
 	const bytes = new TextEncoder().encode(text);
 	let binary = "";
@@ -59,7 +61,7 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("parses provider:model specs without breaking colons inside OpenRouter or Ollama tags", () => {
+	it("parses provider:model specs without breaking OpenRouter/Ollama colon tags", () => {
 		const registry = new AiProviderRegistry("openai-compatible");
 		expect(registry.parseModelSpec("gemini:gemini-4-hydrogen")).toEqual({
 			providerId: "gemini",
@@ -84,32 +86,29 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 	});
 
 	it("ignores uncustomized @cf/ worker bindings when switching active provider", () => {
-		expect(
-			resolveStageModel(
-				null,
-				"@cf/meta/llama-4-scout-17b-16e-instruct",
-				"gemini",
-				"gemini-3.5-flash-lite",
-			),
-		).toBe("gemini-3.5-flash-lite");
+		const m1 = resolveStageModel(
+			null,
+			"@cf/meta/llama-4-scout-17b-16e-instruct",
+			"gemini",
+			"gemini-3.5-flash-lite",
+		);
+		expect(m1).toBe("gemini-3.5-flash-lite");
 
-		expect(
-			resolveStageModel(
-				"workers-ai:@cf/meta/llama-4-scout-17b-16e-instruct",
-				undefined,
-				"gemini",
-				"gemini-3.5-flash-lite",
-			),
-		).toBe("workers-ai:@cf/meta/llama-4-scout-17b-16e-instruct");
+		const m2 = resolveStageModel(
+			"workers-ai:@cf/meta/llama-4-scout-17b-16e-instruct",
+			undefined,
+			"gemini",
+			"gemini-3.5-flash-lite",
+		);
+		expect(m2).toBe("workers-ai:@cf/meta/llama-4-scout-17b-16e-instruct");
 
-		expect(
-			resolveStageModel(
-				null,
-				"@cf/meta/llama-4-scout-17b-16e-instruct",
-				"workers-ai",
-				"@cf/meta/llama-4-scout-17b-16e-instruct",
-			),
-		).toBe("@cf/meta/llama-4-scout-17b-16e-instruct");
+		const m3 = resolveStageModel(
+			null,
+			"@cf/meta/llama-4-scout-17b-16e-instruct",
+			"workers-ai",
+			"@cf/meta/llama-4-scout-17b-16e-instruct",
+		);
+		expect(m3).toBe("@cf/meta/llama-4-scout-17b-16e-instruct");
 	});
 
 	it("supports custom registered AiProviderAdapter implementations", async () => {
@@ -150,13 +149,12 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 		expect(res.extraction.status).toBe("Applied");
 	});
 
-	it("invokes Gemini Interactions API (/v1/interactions) and auto-upgrades legacy model IDs", async () => {
+	it("invokes Gemini Interactions API and auto-upgrades legacy model IDs", async () => {
 		let capturedUrl = "";
 		let capturedHeaders: Record<string, string> = {};
 		let capturedBody: Record<string, unknown> = {};
 
-		vi.spyOn(globalThis, "fetch").mockImplementation(
-			async (input: string | URL | Request, init?: RequestInit) => {
+		const handleFetch: FetchMock = async (input, init) => {
 			capturedUrl =
 				typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 			capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
@@ -190,8 +188,8 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 				],
 				usage: { total_input_tokens: 210, total_output_tokens: 65, total_thought_tokens: 12 },
 			});
-			},
-		);
+		};
+		vi.spyOn(globalThis, "fetch").mockImplementation(handleFetch);
 
 		const registry = new AiProviderRegistry("gemini").register(
 			createGeminiAdapter({ apiKey: "gem_test_key" }),
@@ -215,8 +213,7 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 	it("invokes OpenAI-compatible and Anthropic Messages endpoints with 0 Neurons", async () => {
 		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
 
-		vi.spyOn(globalThis, "fetch").mockImplementation(
-			async (input: string | URL | Request, init?: RequestInit) => {
+		const handleFetch: FetchMock = async (input, init) => {
 			const url =
 				typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 			const body =
@@ -275,8 +272,8 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 			}
 
 			throw new Error(`Unexpected URL: ${url}`);
-			},
-		);
+		};
+		vi.spyOn(globalThis, "fetch").mockImplementation(handleFetch);
 
 		const compatRegistry = new AiProviderRegistry("openai-compatible").register(
 			createOpenAiAdapter({
@@ -307,7 +304,7 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 		expect(calls).toHaveLength(2);
 	});
 
-	it("saves encrypted BYOK AI settings via /settings and bypasses Neuron soft limit for external providers", async () => {
+	it("persists encrypted BYOK AI settings and bypasses Neuron soft limit", async () => {
 		const validSession = await signPayload(
 			{ email: "applicant@gmail.com", exp: Date.now() + 60_000 },
 			env.SESSION_SECRET,
@@ -317,7 +314,6 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 			Origin: "https://example.com",
 		};
 
-		// Missing key for OpenAI should return validation error notice
 		const badForm = new FormData();
 		badForm.set("action", "save_ai_provider");
 		badForm.set("ai_provider", "openai");
@@ -328,9 +324,9 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 			body: badForm,
 		});
 		expect(badRes.status).toBe(303);
-		expect(new URL(badRes.headers.get("Location") || "").searchParams.get("noticeType")).toBe("err");
+		const badRedirect = new URL(badRes.headers.get("Location") || "");
+		expect(badRedirect.searchParams.get("noticeType")).toBe("err");
 
-		// Save valid OpenAI provider + API key encrypted at rest
 		const saveForm = new FormData();
 		saveForm.set("action", "save_ai_provider");
 		saveForm.set("ai_provider", "openai");
@@ -345,22 +341,24 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 			body: saveForm,
 		});
 		expect(saveRes.status).toBe(303);
-		expect(new URL(saveRes.headers.get("Location") || "").searchParams.get("noticeType")).toBe("ok");
+		const saveRedirect = new URL(saveRes.headers.get("Location") || "");
+		expect(saveRedirect.searchParams.get("noticeType")).toBe("ok");
 
 		const settings = await getOrCreateSettings(env.DB);
 		expect(settings.ai_provider).toBe("openai");
 		expect(settings.encrypted_ai_api_key).toBeTruthy();
 		expect(settings.encrypted_ai_api_key).not.toContain("sk-proj-secret-openai-key");
-		expect(await decryptSecretValue(settings.encrypted_ai_api_key ?? "", env.SESSION_SECRET)).toBe(
-			"sk-proj-secret-openai-key",
+		const decryptedKey = await decryptSecretValue(
+			settings.encrypted_ai_api_key ?? "",
+			env.SESSION_SECRET,
 		);
+		expect(decryptedKey).toBe("sk-proj-secret-openai-key");
 
 		const runtime = await resolveEmailAiRuntime(env, settings);
 		expect(runtime.usesWorkersAi).toBe(false);
 		expect(runtime.configured).toBe(true);
 		expect(runtime.primaryModel).toBe("gpt-4.1-mini");
 
-		// Even when Workers AI Neuron soft limit is exceeded, external OpenAI provider runs cleanly.
 		const today = new Date().toISOString().slice(0, 10);
 		await env.DB.prepare(
 			"INSERT INTO daily_neuron_usage (utc_date, prompt_tokens, completion_tokens, estimated_neurons, ai_calls, updated_at) VALUES (?, 5000, 1000, 9999, 80, ?)",
@@ -380,7 +378,7 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 			)
 			.run();
 
-		vi.spyOn(globalThis, "fetch").mockImplementation(async (input: string | URL | Request) => {
+		const handleSyncFetch: FetchMock = async (input) => {
 			const url =
 				typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 			if (url.includes("/gmail/v1/users/me/history?")) {
@@ -389,7 +387,15 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 					history: [
 						{
 							id: "9010",
-							messagesAdded: [{ message: { id: "gm_ext_run", threadId: "thr_ext_run", labelIds: ["INBOX"] } }],
+							messagesAdded: [
+								{
+									message: {
+										id: "gm_ext_run",
+										threadId: "thr_ext_run",
+										labelIds: ["INBOX"],
+									},
+								},
+							],
 						},
 					],
 				});
@@ -437,7 +443,8 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 				});
 			}
 			throw new Error(`Unexpected fetch in BYOK sync test: ${url}`);
-		});
+		};
+		vi.spyOn(globalThis, "fetch").mockImplementation(handleSyncFetch);
 
 		const syncSummary = await runEmailSync(env, "manual");
 		expect(syncSummary.status).toBe("ok");
@@ -445,7 +452,6 @@ describe("Extensible AI Provider Registry and Adapters (EmailAi)", () => {
 		expect(syncSummary.applicationsLogged).toBe(1);
 		expect(syncSummary.neuronsUsedRun).toBe(0);
 
-		// Clearing key reverts back to workers-ai when no env key exists
 		const clearForm = new FormData();
 		clearForm.set("action", "clear_ai_api_key");
 		const clearRes = await exports.default.fetch("https://example.com/settings", {

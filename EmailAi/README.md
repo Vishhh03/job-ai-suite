@@ -103,17 +103,17 @@ By default, [`cloudflare.config.ts`](cloudflare.config.ts) deploys to `*.workers
 
 [`cloudflare.config.ts`](cloudflare.config.ts) reads optional build/deploy-time environment variables if you want to customize names or attach your own domain:
 
-| Variable                   | Default                                    | Purpose                                                                  |
-| -------------------------- | ------------------------------------------ | ------------------------------------------------------------------------ |
-| `CLOUDFLARE_CUSTOM_DOMAIN` | _(unset — uses `*.workers.dev`)_           | Attach a custom domain on your Cloudflare zone and disable `workers.dev` |
-| `CLOUDFLARE_WORKER_NAME`   | `emailai`                                  | Override the Worker name                                                 |
-| `CLOUDFLARE_D1_NAME`       | `emailai-db`                               | Override the D1 database name                                            |
-| `CLOUDFLARE_D1_ID`         | _(unset — auto-provisions)_                | Bind to an existing D1 database UUID                                     |
-| `CLOUDFLARE_ACCOUNT_ID`    | _(unset)_                                  | Optional default Account ID for Cloudflare GraphQL Neurons tracking      |
+| Variable                   | Default                                    | Purpose                                                                                  |
+| -------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_CUSTOM_DOMAIN` | _(unset — uses `*.workers.dev`)_           | Attach a custom domain on your Cloudflare zone and disable `workers.dev`                 |
+| `CLOUDFLARE_WORKER_NAME`   | `emailai`                                  | Override the Worker name                                                                 |
+| `CLOUDFLARE_D1_NAME`       | `emailai-db`                               | Override the D1 database name                                                            |
+| `CLOUDFLARE_D1_ID`         | _(unset — auto-provisions)_                | Bind to an existing D1 database UUID                                                     |
+| `CLOUDFLARE_ACCOUNT_ID`    | _(unset)_                                  | Optional default Account ID for Cloudflare GraphQL Neurons tracking                      |
 | `AI_PROVIDER`              | `workers-ai`                               | Default AI provider (`workers-ai`, `gemini`, `openai`, `anthropic`, `openai-compatible`) |
-| `AI_BASE_URL`              | _(unset)_                                  | Optional custom API base URL (required for `openai-compatible`)          |
-| `AI_PRIMARY_MODEL`         | `@cf/meta/llama-4-scout-17b-16e-instruct`  | Primary extraction model (supports `<provider>:<model>`)                 |
-| `AI_FALLBACK_MODEL`        | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | Fallback extraction model (supports `<provider>:<model>`)                |
+| `AI_BASE_URL`              | _(unset)_                                  | Optional custom API base URL (required for `openai-compatible`)                          |
+| `AI_PRIMARY_MODEL`         | `@cf/meta/llama-4-scout-17b-16e-instruct`  | Primary extraction model (supports `<provider>:<model>`)                                 |
+| `AI_FALLBACK_MODEL`        | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | Fallback extraction model (supports `<provider>:<model>`)                                |
 
 > **Tip (multiple Google accounts in one browser):** Generated `Open in Gmail` links point to `https://mail.google.com/mail/u/0/#all/...`, which opens your browser's primary (`u/0`) Google account.
 > **Optional actual Neuron tracking:** After signing in, scroll to **Cloudflare Actual Neurons** in Settings to enter your 32-character Cloudflare Account ID and a read-only token with **Account → Account Analytics → Read**.

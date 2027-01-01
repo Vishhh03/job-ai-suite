@@ -53,6 +53,7 @@ A Cloudflare Workers + Workflows + D1 + Workers AI + Browser Rendering job aggre
 ## Customization
 
 Sign in via **Menu → Admin Sign In (Google)** to customize without editing code:
+
 - **Candidate Profile & Board Defaults:** Adjust the maximum experience ceiling (`1`–`15` years, default `< 3`), switch between `India + Eligible Remote` and `Global / All Regions` eligibility, set the default board region pill, and toggle stretch roles.
 - **Custom ATS & Career Sources:** Add Ashby, Greenhouse, Lever, RSS, JSON-LD, or Browser Rendering SPA career pages with custom crawl intervals and public career URLs.
 - **Visitor Bookmarks & Filtered Exports:** Visitors can save/star roles locally (`Saved` filter pill), press `/` to search, share URL-synced filter links, and export filtered `.xlsx` workbooks.

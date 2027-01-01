@@ -468,11 +468,13 @@ export default {
 
 				if (action === "save_preferences") {
 					const rawMaxExp = Number.parseInt(getFormText(form, "max_exp_years", "3"), 10);
-					const maxExpYears = Number.isFinite(rawMaxExp)
-						? Math.max(1, Math.min(15, rawMaxExp))
-						: 3;
+					const maxExpYears = Number.isFinite(rawMaxExp) ? Math.max(1, Math.min(15, rawMaxExp)) : 3;
 					const strictIndia = getFormText(form, "strict_india_eligibility", "1") !== "0" ? 1 : 0;
-					const rawDefaultRegion = getFormText(form, "default_region_filter", "INDIA_REMOTE").trim();
+					const rawDefaultRegion = getFormText(
+						form,
+						"default_region_filter",
+						"INDIA_REMOTE",
+					).trim();
 					const defaultRegionFilter = ALLOWED_DEFAULT_REGIONS.has(rawDefaultRegion)
 						? rawDefaultRegion
 						: "INDIA_REMOTE";

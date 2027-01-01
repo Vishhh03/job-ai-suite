@@ -378,12 +378,15 @@ describe("Crypto, Auth, Routes, and .xlsx export", () => {
 		editForm.set("source_ats", "Referral");
 		editForm.set("user_notes", "System design round scheduled Tuesday");
 
-		const editRes = await exports.default.fetch(`https://example.com/applications/${appId}/update`, {
-			method: "POST",
-			redirect: "manual",
-			headers: authHeaders,
-			body: editForm,
-		});
+		const editRes = await exports.default.fetch(
+			`https://example.com/applications/${appId}/update`,
+			{
+				method: "POST",
+				redirect: "manual",
+				headers: authHeaders,
+				body: editForm,
+			},
+		);
 		expect(editRes.status).toBe(303);
 
 		const xlsxRes = await exports.default.fetch(

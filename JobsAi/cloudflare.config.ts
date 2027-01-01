@@ -19,6 +19,8 @@ const accountId = readEnv("CLOUDFLARE_ACCOUNT_ID");
 const decisionModel = readEnv("AI_DECISION_MODEL") || "@cf/ibm-granite/granite-4.0-h-micro";
 const extractModel = readEnv("AI_EXTRACT_MODEL") || "@cf/meta/llama-4-scout-17b-16e-instruct";
 const fallbackModel = readEnv("AI_FALLBACK_MODEL") || "@cf/meta/llama-3.2-3b-instruct";
+const aiProvider = readEnv("AI_PROVIDER");
+const aiBaseUrl = readEnv("AI_BASE_URL");
 
 export default defineConfig({
 	worker: {
@@ -60,6 +62,8 @@ export default defineConfig({
 				worker: workerName,
 				exportName: "ScrapeWorkflow",
 			}),
+			AI_PROVIDER: aiProvider ? bindings.text(aiProvider) : undefined,
+			AI_BASE_URL: aiBaseUrl ? bindings.text(aiBaseUrl) : undefined,
 			AI_DECISION_MODEL: bindings.text(decisionModel),
 			AI_EXTRACT_MODEL: bindings.text(extractModel),
 			AI_FALLBACK_MODEL: bindings.text(fallbackModel),

@@ -3,6 +3,7 @@ import {
 	reconcileActualNeurons,
 	resolveCloudflareAnalyticsConfig,
 } from "./ai/cloudflareAnalytics.ts";
+import { resolveEmailAiRuntime, resolveProviderApiKey } from "./ai/providers.ts";
 import { encryptSecretValue } from "./auth/crypto.ts";
 import {
 	buildLogoutCookie,
@@ -39,7 +40,11 @@ import {
 	normalizeCompany,
 	normalizeRole,
 } from "./tracker/reconcile.ts";
-import { ApplicationStatusSchema, type ApplicationRow } from "./types.ts";
+import {
+	AiProviderIdSchema,
+	ApplicationStatusSchema,
+	type ApplicationRow,
+} from "./types.ts";
 import { renderDashboardPage, renderLoginPage } from "./ui/page.ts";
 import { logError, logInfo } from "./utils/logger.ts";
 
@@ -61,6 +66,15 @@ function parseNotice(url: URL): { type: "ok" | "err" | "warn"; text: string } | 
 function getFormText(form: FormData, key: string, fallback = ""): string {
 	const value = form.get(key);
 	return typeof value === "string" ? value : fallback;
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+	try {
+		const parsed = new URL(raw);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
 }
 
 function isSameOriginPost(request: Request, url: URL): boolean {
@@ -240,9 +254,12 @@ export default {
 
 				const todayUtc = new Date().toISOString().slice(0, 10);
 				const settings = await getOrCreateSettings(env.DB, defaultBackfillDays);
+				const aiRuntime = await resolveEmailAiRuntime(env, settings);
 				const [cfConfig] = await Promise.all([
 					resolveCloudflareAnalyticsConfig(env, settings),
-					reconcileActualNeurons(env, settings, todayUtc),
+					aiRuntime.usesWorkersAi
+						? reconcileActualNeurons(env, settings, todayUtc)
+						: Promise.resolve(undefined),
 				]);
 				const [stats, applications, needsReview] = await Promise.all([
 					getDashboardStats(env.DB, todayUtc),
@@ -260,6 +277,11 @@ export default {
 						dailyNeuronSoftLimit,
 						cfAccountId: settings.cf_account_id?.trim() || env.CLOUDFLARE_ACCOUNT_ID?.trim() || "",
 						cfTokenSource: cfConfig?.source ?? null,
+						aiProvider: aiRuntime.providerId,
+						aiBaseUrl: aiRuntime.baseUrl ?? "",
+						aiPrimaryModel: aiRuntime.primaryModel,
+						aiFallbackModel: aiRuntime.fallbackModel,
+						aiKeySource: aiRuntime.keySource,
 						notice,
 					}),
 				);
@@ -280,7 +302,10 @@ export default {
 			if (url.pathname === "/api/status" && request.method === "GET") {
 				const todayUtc = new Date().toISOString().slice(0, 10);
 				const settings = await getOrCreateSettings(env.DB, defaultBackfillDays);
-				await reconcileActualNeurons(env, settings, todayUtc);
+				const aiRuntime = await resolveEmailAiRuntime(env, settings);
+				if (aiRuntime.usesWorkersAi) {
+					await reconcileActualNeurons(env, settings, todayUtc);
+				}
 				const stats = await getDashboardStats(env.DB, todayUtc);
 				return Response.json({
 					ownerEmail: session.email,
@@ -292,6 +317,10 @@ export default {
 					backfillCompleted: settings.backfill_completed === 1,
 					gmailAccountIndex: settings.gmail_account_index ?? 0,
 					confidenceThreshold: settings.confidence_threshold ?? 0.7,
+					aiProvider: aiRuntime.providerId,
+					aiPrimaryModel: aiRuntime.primaryModel,
+					aiFallbackModel: aiRuntime.fallbackModel,
+					aiKeySource: aiRuntime.keySource,
 					stats,
 				});
 			}
@@ -431,6 +460,90 @@ export default {
 				const backfillDays = Number.isFinite(rawDays)
 					? Math.max(1, Math.min(3650, rawDays))
 					: defaultBackfillDays;
+
+				if (action === "save_ai_provider") {
+					const rawProvider = getFormText(form, "ai_provider", "workers-ai").trim().toLowerCase();
+					const providerParsed = AiProviderIdSchema.safeParse(rawProvider);
+					if (!providerParsed.success) {
+						return redirectWithNotice(url.origin, "err", "Unsupported AI provider selected.");
+					}
+					const provider = providerParsed.data;
+					const rawBaseUrl = getFormText(form, "ai_base_url").trim().slice(0, 300);
+					if (rawBaseUrl && !isSafeHttpUrl(rawBaseUrl)) {
+						return redirectWithNotice(
+							url.origin,
+							"err",
+							"AI Base URL must start with http:// or https://.",
+						);
+					}
+					const effectiveBaseUrl = rawBaseUrl || env.AI_BASE_URL?.trim() || "";
+					if (provider === "openai-compatible" && !effectiveBaseUrl) {
+						return redirectWithNotice(
+							url.origin,
+							"err",
+							"OpenAI-Compatible provider requires a Base URL.",
+						);
+					}
+
+					const rawKey = getFormText(form, "ai_api_key").trim();
+					const encryptedKey = rawKey
+						? await encryptSecretValue(rawKey, env.SESSION_SECRET)
+						: currentSettings.encrypted_ai_api_key;
+					const resolvedKey = await resolveProviderApiKey(provider, env, {
+						...currentSettings,
+						encrypted_ai_api_key: encryptedKey,
+					});
+					if (
+						(provider === "gemini" || provider === "openai" || provider === "anthropic") &&
+						!resolvedKey.apiKey
+					) {
+						return redirectWithNotice(
+							url.origin,
+							"err",
+							`Provide an API key for ${provider} (or configure its Worker secret).`,
+						);
+					}
+
+					const primaryModel = getFormText(form, "ai_primary_model").trim().slice(0, 160) || null;
+					const fallbackModel = getFormText(form, "ai_fallback_model").trim().slice(0, 160) || null;
+					await updateSettings(env.DB, {
+						ai_provider: provider,
+						ai_base_url: rawBaseUrl || null,
+						encrypted_ai_api_key: encryptedKey ?? null,
+						ai_primary_model: primaryModel,
+						ai_fallback_model: fallbackModel,
+					});
+					return redirectWithNotice(
+						url.origin,
+						"ok",
+						`Saved AI provider (${provider}${primaryModel ? ` · ${primaryModel}` : ""}).`,
+					);
+				}
+
+				if (action === "clear_ai_api_key") {
+					const activeProvider = AiProviderIdSchema.safeParse(currentSettings.ai_provider);
+					const nextEnvCheck = activeProvider.success
+						? await resolveProviderApiKey(activeProvider.data, env, {
+								...currentSettings,
+								encrypted_ai_api_key: null,
+							})
+						: { apiKey: "" };
+					const resetToWorkers =
+						currentSettings.ai_provider !== "workers-ai" &&
+						currentSettings.ai_provider !== "openai-compatible" &&
+						!nextEnvCheck.apiKey;
+					await updateSettings(env.DB, {
+						encrypted_ai_api_key: null,
+						...(resetToWorkers ? { ai_provider: "workers-ai" } : {}),
+					});
+					return redirectWithNotice(
+						url.origin,
+						"ok",
+						resetToWorkers
+							? "Removed stored AI API key and switched back to Cloudflare Workers AI."
+							: "Removed stored AI API key.",
+					);
+				}
 
 				if (action === "save_customization") {
 					const rawAcctIdx = Number.parseInt(getFormText(form, "gmail_account_index", "0"), 10);

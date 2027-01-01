@@ -50,6 +50,23 @@ export async function ensureSchema(db: D1Database): Promise<void> {
 	if (!settingsCols.has("ignored_senders")) {
 		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ignored_senders TEXT");
 	}
+	if (!settingsCols.has("ai_provider")) {
+		alterStatements.push(
+			"ALTER TABLE app_settings ADD COLUMN ai_provider TEXT NOT NULL DEFAULT 'workers-ai'",
+		);
+	}
+	if (!settingsCols.has("ai_base_url")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ai_base_url TEXT");
+	}
+	if (!settingsCols.has("encrypted_ai_api_key")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN encrypted_ai_api_key TEXT");
+	}
+	if (!settingsCols.has("ai_primary_model")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ai_primary_model TEXT");
+	}
+	if (!settingsCols.has("ai_fallback_model")) {
+		alterStatements.push("ALTER TABLE app_settings ADD COLUMN ai_fallback_model TEXT");
+	}
 	if (!neuronCols.has("actual_neurons")) {
 		alterStatements.push("ALTER TABLE daily_neuron_usage ADD COLUMN actual_neurons REAL");
 	}

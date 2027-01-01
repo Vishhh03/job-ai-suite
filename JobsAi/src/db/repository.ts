@@ -26,6 +26,12 @@ export interface SettingsPatch {
 	run_started_at?: string | null;
 	cf_account_id?: string | null;
 	encrypted_cf_api_token?: string | null;
+	ai_provider?: string;
+	ai_base_url?: string | null;
+	encrypted_ai_api_key?: string | null;
+	ai_decision_model?: string | null;
+	ai_extract_model?: string | null;
+	ai_fallback_model?: string | null;
 	include_stretch_by_default?: number;
 	default_region_filter?: string;
 	max_exp_years?: number;
@@ -41,6 +47,12 @@ const ALLOWED_SETTINGS_KEYS: ReadonlyArray<keyof SettingsPatch> = [
 	"run_started_at",
 	"cf_account_id",
 	"encrypted_cf_api_token",
+	"ai_provider",
+	"ai_base_url",
+	"encrypted_ai_api_key",
+	"ai_decision_model",
+	"ai_extract_model",
+	"ai_fallback_model",
 	"include_stretch_by_default",
 	"default_region_filter",
 	"max_exp_years",

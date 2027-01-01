@@ -1,7 +1,9 @@
 import { reconcileActualNeurons } from "../ai/cloudflareAnalytics.ts";
 import { extractJobEmailWithAi } from "../ai/extractor.ts";
+import { isQuotaOrRateLimitError, resolveEmailAiRuntime } from "../ai/providers.ts";
 import { getValidGoogleAccessToken } from "../auth/googleOAuth.ts";
 import {
+	getDailyNeuronUsage,
 	getOrCreateSettings,
 	getProcessedEmailIds,
 	listDirtyApplications,
@@ -48,17 +50,6 @@ const MAX_GMAIL_FETCHES_PER_RUN = 20;
 
 function utcToday(): string {
 	return new Date().toISOString().slice(0, 10);
-}
-
-function isQuotaOrRateLimitError(err: unknown): boolean {
-	const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-	return (
-		msg.includes("quota") ||
-		msg.includes("rate limit") ||
-		msg.includes("429") ||
-		msg.includes("neurons") ||
-		msg.includes("daily limit")
-	);
 }
 
 /**
@@ -340,18 +331,25 @@ export async function runEmailSync(env: Env, trigger: "cron" | "manual"): Promis
 		}
 
 		// Process queued pending_ai emails within the per-run cap and daily Neuron budget.
+		const aiRuntime = await resolveEmailAiRuntime(env, settings);
 		const dailySoftLimit = Number.parseInt(env.DAILY_NEURON_SOFT_LIMIT || "8500", 10) || 8500;
 		const today = utcToday();
-		const reconciledStart = await reconcileActualNeurons(env, settings, today, { force: true });
+		const reconciledStart = aiRuntime.usesWorkersAi
+			? await reconcileActualNeurons(env, settings, today, { force: true })
+			: { usage: await getDailyNeuronUsage(env.DB, today), refreshed: false };
 		let usage = reconciledStart.usage;
 		let effectiveNeuronsToday = usage.actual_neurons ?? usage.estimated_neurons;
 
 		const remainingFetchRoom = Math.max(2, MAX_GMAIL_FETCHES_PER_RUN - newIds.length);
 		const pendingRows = await listPendingAiEmails(env.DB, maxAiPerRun);
 
+		if (pendingRows.length > 0 && !aiRuntime.configured) {
+			throw new Error(aiRuntime.configError || "Selected AI provider is not configured.");
+		}
+
 		let deferredFetches = 0;
 		for (const pending of pendingRows) {
-			if (effectiveNeuronsToday >= dailySoftLimit) {
+			if (aiRuntime.usesWorkersAi && effectiveNeuronsToday >= dailySoftLimit) {
 				finalStatus = "partial_budget";
 				logInfo("Pausing AI extraction at daily Neuron soft limit", {
 					utcDate: today,
@@ -391,9 +389,9 @@ export async function runEmailSync(env: Env, trigger: "cron" | "manual"): Promis
 			}
 
 			try {
-				const aiRes = await extractJobEmailWithAi(env.AI, parsed, {
-					primaryModel: env.AI_PRIMARY_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct",
-					fallbackModel: env.AI_FALLBACK_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+				const aiRes = await extractJobEmailWithAi(aiRuntime.registry, parsed, {
+					primaryModel: aiRuntime.primaryModel,
+					fallbackModel: aiRuntime.fallbackModel,
 				});
 
 				await recordNeuronUsage(
@@ -471,7 +469,7 @@ export async function runEmailSync(env: Env, trigger: "cron" | "manual"): Promis
 			spreadsheetUrl = sheetSync.spreadsheetUrl;
 		}
 
-		if (aiProcessed > 0) {
+		if (aiProcessed > 0 && aiRuntime.usesWorkersAi) {
 			await reconcileActualNeurons(env, latestSettings, today, { force: true });
 		}
 

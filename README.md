@@ -80,6 +80,20 @@ npm run dev:jobsai
 
 ---
 
+## Extensible AI Providers
+
+Both `EmailAi` and `JobsAi` default to **Cloudflare Workers AI** (`env.AI` + daily Neuron soft caps), and share a pluggable `AiProviderRegistry` (`src/ai/providers.ts`) supporting:
+
+- `workers-ai` — Default built-in Cloudflare Workers AI binding (`@cf/...`)
+- `gemini` — Google Gemini Interactions API (`/v1/interactions`, e.g. `gemini-3.5-flash-lite`, `gemini-4-hydrogen`)
+- `openai` — OpenAI Chat Completions (`/v1/chat/completions`, e.g. `gpt-4.1-mini`, `gpt-4.1-nano`)
+- `anthropic` — Anthropic Messages API (`/v1/messages`, e.g. `claude-haiku-4-5`, `claude-sonnet-4-5`)
+- `openai-compatible` — Custom base URL endpoints (OpenRouter, Groq, Together, vLLM, Ollama, Cloudflare AI Gateway)
+
+Providers, encrypted API keys (AES-256-GCM in D1), base URLs, and per-stage model specs (including hybrid `<provider>:<model>` routing such as `gemini:gemini-3.5-flash-lite` for Decision Gate + `anthropic:claude-sonnet-4-5` for Smart Extractor) can be configured directly in each app's Settings UI or via `.dev.vars` / Worker secrets (`AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AI_BASE_URL`, `AI_API_KEY`). Custom providers can also be registered in code with `registry.register(adapter)`.
+
+---
+
 ## Project Documentation
 
 - **[`EmailAi/README.md`](./EmailAi/README.md)** — Google Cloud OAuth setup, Gmail backfill & 15-minute cron sync, Google Sheets hybrid sync, Neuron budget guardrails, and deployment overrides.

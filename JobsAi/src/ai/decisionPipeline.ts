@@ -14,6 +14,15 @@ import {
 	type ScrapeCandidateRow,
 } from "../types.ts";
 import { logWarn } from "../utils/logger.ts";
+import {
+	ensureAiRegistry,
+	estimateWorkersAiNeurons,
+	isQuotaOrRateLimitError,
+	type AiProviderRegistry,
+	type AiSchemaMode,
+} from "./providers.ts";
+
+export { isQuotaOrRateLimitError };
 
 const DECISION_SYSTEM_PROMPT = `You are a fast, cost-efficient job screening decision model for an India-based applicant.
 Determine whether a job posting matches THIS target profile:
@@ -46,7 +55,7 @@ Rules:
 - Set evidence_quote to a short verbatim snippet from the posting showing experience required (or early-career level).
 - Keep ai_summary concise (1-2 sentences) describing what the engineer builds and why it fits.`;
 
-const DECISION_JSON_SCHEMA = {
+const DECISION_JSON_SCHEMA: Record<string, unknown> = {
 	type: "object",
 	additionalProperties: false,
 	required: [
@@ -69,9 +78,9 @@ const DECISION_JSON_SCHEMA = {
 		exp_evidence: { type: ["string", "null"] },
 		reason: { type: "string" },
 	},
-} as const;
+};
 
-const EXTRACTION_JSON_SCHEMA = {
+const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
 	type: "object",
 	additionalProperties: false,
 	required: [
@@ -114,169 +123,52 @@ const EXTRACTION_JSON_SCHEMA = {
 		confidence: { type: "number", minimum: 0, maximum: 1 },
 		rejection_reason: { type: ["string", "null"] },
 	},
-} as const;
+};
 
-/**
- * Conservative Neuron estimator calibrated to Cloudflare Workers AI pricing
- * ($0.011 per 1,000 Neurons) with a 1.25x safety margin.
- */
 export function estimateNeurons(
 	model: string,
 	promptTokens: number,
 	completionTokens: number,
 ): number {
-	const safetyFactor = 1.25;
-	let inputNeuronsPer1M = 25_000;
-	let outputNeuronsPer1M = 80_000;
-
-	if (model.includes("granite-4.0-h-micro")) {
-		// $0.017/M input (~1,542 Neurons/M), $0.112/M output (~10,158 Neurons/M)
-		inputNeuronsPer1M = 1_542;
-		outputNeuronsPer1M = 10_158;
-	} else if (model.includes("llama-3.2-3b")) {
-		// $0.051/M input (~4,625 Neurons/M), $0.335/M output (~30,450 Neurons/M)
-		inputNeuronsPer1M = 4_625;
-		outputNeuronsPer1M = 30_450;
-	} else if (model.includes("glm-4.7-flash")) {
-		// $0.060/M input (~5,500 Neurons/M), $0.400/M output (~36,400 Neurons/M)
-		inputNeuronsPer1M = 5_500;
-		outputNeuronsPer1M = 36_400;
-	} else if (model.includes("llama-4-scout")) {
-		// $0.270/M input (~24,545 Neurons/M), $0.850/M output (~77,273 Neurons/M)
-		inputNeuronsPer1M = 24_545;
-		outputNeuronsPer1M = 77_273;
-	} else if (model.includes("llama-3.3-70b")) {
-		// $0.293/M input (~26,637 Neurons/M), $2.253/M output (~204,819 Neurons/M)
-		inputNeuronsPer1M = 26_637;
-		outputNeuronsPer1M = 204_819;
-	}
-
-	const raw =
-		(promptTokens / 1_000_000) * inputNeuronsPer1M +
-		(completionTokens / 1_000_000) * outputNeuronsPer1M;
-
-	return Math.max(0.25, Number((raw * safetyFactor).toFixed(2)));
-}
-
-function parseJsonText(text: string): unknown {
-	const trimmed = text.trim();
-	const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-	const candidate = fenced ? fenced[1].trim() : trimmed;
-	try {
-		return JSON.parse(candidate);
-	} catch {
-		const start = candidate.indexOf("{");
-		const end = candidate.lastIndexOf("}");
-		if (start >= 0 && end > start) {
-			return JSON.parse(candidate.slice(start, end + 1));
-		}
-		throw new Error(`Invalid JSON from Workers AI: ${trimmed.slice(0, 140)}`);
-	}
-}
-
-function extractRawJsonCandidate(rawOutput: unknown): unknown {
-	if (rawOutput && typeof rawOutput === "object") {
-		const rec = rawOutput as Record<string, unknown>;
-		if ("response" in rec && rec.response !== undefined) {
-			if (typeof rec.response === "object" && rec.response !== null) return rec.response;
-			if (typeof rec.response === "string") return parseJsonText(rec.response);
-		}
-		if (Array.isArray(rec.choices) && rec.choices.length > 0) {
-			const first = rec.choices[0] as { message?: { content?: unknown } };
-			const content = first?.message?.content;
-			if (typeof content === "string") return parseJsonText(content);
-			if (content && typeof content === "object") return content;
-		}
-	}
-	if (typeof rawOutput === "string") {
-		return parseJsonText(rawOutput);
-	}
-	throw new Error("Unrecognized Workers AI response shape");
-}
-
-function extractTokenUsage(
-	rawOutput: unknown,
-	promptChars: number,
-	defaultCompletionTokens: number,
-): { promptTokens: number; completionTokens: number } {
-	if (rawOutput && typeof rawOutput === "object") {
-		const usage = (rawOutput as { usage?: Record<string, unknown> }).usage;
-		if (
-			usage &&
-			typeof usage.prompt_tokens === "number" &&
-			typeof usage.completion_tokens === "number"
-		) {
-			return {
-				promptTokens: usage.prompt_tokens,
-				completionTokens: usage.completion_tokens,
-			};
-		}
-	}
-	return {
-		promptTokens: Math.ceil(promptChars / 4),
-		completionTokens: defaultCompletionTokens,
-	};
+	return estimateWorkersAiNeurons(model, promptTokens, completionTokens);
 }
 
 const AI_CALL_TIMEOUT_MS = 45_000;
 
-export function isQuotaOrRateLimitError(err: unknown): boolean {
-	const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-	return (
-		msg.includes("quota") ||
-		msg.includes("rate limit") ||
-		msg.includes("429") ||
-		msg.includes("4006") ||
-		msg.includes("free allocation") ||
-		msg.includes("neurons") ||
-		msg.includes("daily limit")
-	);
-}
-
 async function runStructuredModel<T>(
-	ai: Ai,
-	model: string,
+	registry: AiProviderRegistry,
+	modelSpec: string,
 	systemPrompt: string,
 	userPrompt: string,
-	schema: unknown,
+	schemaName: string,
+	schema: Record<string, unknown>,
 	parseFn: (data: unknown) => T,
 	maxTokens: number,
-	useJsonSchema: boolean,
-): Promise<{ data: T; promptTokens: number; completionTokens: number }> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const raw = await Promise.race([
-		ai.run(
-			model as keyof AiModels,
-			{
-				messages: [
-					{ role: "system", content: systemPrompt },
-					{ role: "user", content: userPrompt },
-				],
-				temperature: 0,
-				max_tokens: maxTokens,
-				response_format: useJsonSchema
-					? { type: "json_schema", json_schema: schema }
-					: { type: "json_object" },
-			} as BaseAiTextGeneration["inputs"],
-		),
-		new Promise<never>((_, reject) => {
-			timer = setTimeout(
-				() => reject(new Error(`Workers AI call timed out (${AI_CALL_TIMEOUT_MS}ms) for ${model}`)),
-				AI_CALL_TIMEOUT_MS,
-			);
-		}),
-	]).finally(() => {
-		if (timer !== undefined) clearTimeout(timer);
+	schemaMode: AiSchemaMode,
+): Promise<{
+	data: T;
+	modelUsed: string;
+	promptTokens: number;
+	completionTokens: number;
+	estimatedNeurons: number;
+}> {
+	const res = await registry.runChatJson(modelSpec, {
+		systemPrompt,
+		userPrompt,
+		schemaName,
+		jsonSchema: schema,
+		maxTokens,
+		schemaMode,
+		timeoutMs: AI_CALL_TIMEOUT_MS,
 	});
-
-	const jsonCandidate = extractRawJsonCandidate(raw);
-	const data = parseFn(jsonCandidate);
-	const usage = extractTokenUsage(
-		raw,
-		systemPrompt.length + userPrompt.length,
-		Math.round(maxTokens * 0.45),
-	);
-	return { data, ...usage };
+	const data = parseFn(res.parsedJson);
+	return {
+		data,
+		modelUsed: res.modelUsedLabel,
+		promptTokens: res.promptTokens,
+		completionTokens: res.completionTokens,
+		estimatedNeurons: res.estimatedNeurons,
+	};
 }
 
 function buildDecisionPrompt(candidate: ScrapeCandidateRow): string {
@@ -515,12 +407,13 @@ Rules:
 }
 
 export async function runDecisionGate(
-	ai: Ai,
+	aiOrRegistry: Ai | AiProviderRegistry,
 	candidate: ScrapeCandidateRow,
 	decisionModel: string,
 	fallbackDecisionModel = "@cf/meta/llama-3.2-3b-instruct",
 	profile?: CandidateProfileOptions,
 ): Promise<DecisionRunResult> {
+	const registry = ensureAiRegistry(aiOrRegistry);
 	const maxExpYears = profile?.maxExpYears ?? 3;
 	const strictIndia = profile?.strictIndiaEligibility !== false;
 	const systemPrompt = buildDecisionSystemPrompt(maxExpYears, strictIndia);
@@ -536,21 +429,30 @@ export async function runDecisionGate(
 		return parsed.data;
 	};
 
-	let modelUsed = decisionModel;
-	let res: { data: AiDecision; promptTokens: number; completionTokens: number };
+	const decProvider = registry.parseModelSpec(decisionModel).providerId;
+	const fbProvider = registry.parseModelSpec(fallbackDecisionModel).providerId;
+	let res: {
+		data: AiDecision;
+		modelUsed: string;
+		promptTokens: number;
+		completionTokens: number;
+		estimatedNeurons: number;
+	};
+
 	try {
 		res = await runStructuredModel(
-			ai,
+			registry,
 			decisionModel,
 			systemPrompt,
 			userPrompt,
+			"job_decision_gate",
 			DECISION_JSON_SCHEMA,
 			parseDecision,
 			220,
-			true,
+			"json_schema",
 		);
 	} catch (firstErr) {
-		if (isQuotaOrRateLimitError(firstErr)) throw firstErr;
+		if (isQuotaOrRateLimitError(firstErr) && decProvider === fbProvider) throw firstErr;
 		logWarn("Primary decision model schema failed, trying json_object/fallback", {
 			candidateId: candidate.id,
 			model: decisionModel,
@@ -558,28 +460,44 @@ export async function runDecisionGate(
 		});
 		try {
 			res = await runStructuredModel(
-				ai,
+				registry,
 				decisionModel,
 				systemPrompt,
 				userPrompt,
+				"job_decision_gate",
 				DECISION_JSON_SCHEMA,
 				parseDecision,
 				220,
-				false,
+				"json_object",
 			);
 		} catch (secondErr) {
-			if (isQuotaOrRateLimitError(secondErr)) throw secondErr;
-			modelUsed = fallbackDecisionModel;
-			res = await runStructuredModel(
-				ai,
-				fallbackDecisionModel,
-				systemPrompt,
-				userPrompt,
-				DECISION_JSON_SCHEMA,
-				parseDecision,
-				220,
-				true,
-			);
+			if (isQuotaOrRateLimitError(secondErr) && decProvider === fbProvider) throw secondErr;
+			try {
+				res = await runStructuredModel(
+					registry,
+					fallbackDecisionModel,
+					systemPrompt,
+					userPrompt,
+					"job_decision_gate",
+					DECISION_JSON_SCHEMA,
+					parseDecision,
+					220,
+					"json_schema",
+				);
+			} catch (thirdErr) {
+				if (isQuotaOrRateLimitError(thirdErr)) throw thirdErr;
+				res = await runStructuredModel(
+					registry,
+					fallbackDecisionModel,
+					systemPrompt,
+					userPrompt,
+					"job_decision_gate",
+					DECISION_JSON_SCHEMA,
+					parseDecision,
+					220,
+					"prompt_only",
+				);
+			}
 		}
 	}
 
@@ -595,13 +513,12 @@ export async function runDecisionGate(
 		decision.verdict = "stretch";
 	}
 
-	const neurons = estimateNeurons(modelUsed, res.promptTokens, res.completionTokens);
 	return {
 		decision,
-		modelUsed,
+		modelUsed: res.modelUsed,
 		promptTokens: res.promptTokens,
 		completionTokens: res.completionTokens,
-		estimatedNeurons: neurons,
+		estimatedNeurons: res.estimatedNeurons,
 	};
 }
 
@@ -674,7 +591,7 @@ function enforcePostExtractionGuards(
 }
 
 export async function runSmartExtraction(
-	ai: Ai,
+	aiOrRegistry: Ai | AiProviderRegistry,
 	candidate: ScrapeCandidateRow,
 	decision: AiDecision,
 	options: {
@@ -684,6 +601,7 @@ export async function runSmartExtraction(
 		strictIndiaEligibility?: boolean;
 	},
 ): Promise<ExtractionRunResult> {
+	const registry = ensureAiRegistry(aiOrRegistry);
 	const maxExpYears = options.maxExpYears ?? 3;
 	const strictIndia = options.strictIndiaEligibility !== false;
 	const systemPrompt = buildExtractionSystemPrompt(maxExpYears, strictIndia);
@@ -708,33 +626,31 @@ export async function runSmartExtraction(
 		return enforcePostExtractionGuards(parsed.data, candidate, maxExpYears, strictIndia);
 	};
 
+	const extProvider = registry.parseModelSpec(options.extractModel).providerId;
+	const fbProvider = registry.parseModelSpec(options.fallbackModel).providerId;
 	const primaryMaxTokens = options.extractModel.includes("glm") ? 1100 : 460;
 
 	try {
 		const primary = await runStructuredModel(
-			ai,
+			registry,
 			options.extractModel,
 			systemPrompt,
 			userPrompt,
+			"job_smart_extraction",
 			EXTRACTION_JSON_SCHEMA,
 			parseExtraction,
 			primaryMaxTokens,
-			true,
-		);
-		const estimatedNeurons = estimateNeurons(
-			options.extractModel,
-			primary.promptTokens,
-			primary.completionTokens,
+			"json_schema",
 		);
 		return {
 			extraction: primary.data,
-			modelUsed: options.extractModel,
+			modelUsed: primary.modelUsed,
 			promptTokens: primary.promptTokens,
 			completionTokens: primary.completionTokens,
-			estimatedNeurons,
+			estimatedNeurons: primary.estimatedNeurons,
 		};
 	} catch (primaryErr) {
-		if (isQuotaOrRateLimitError(primaryErr)) throw primaryErr;
+		if (isQuotaOrRateLimitError(primaryErr) && extProvider === fbProvider) throw primaryErr;
 		logWarn("Primary extraction model failed, trying fallback model", {
 			candidateId: candidate.id,
 			primaryModel: options.extractModel,
@@ -744,50 +660,64 @@ export async function runSmartExtraction(
 
 	try {
 		const fallback = await runStructuredModel(
-			ai,
+			registry,
 			options.fallbackModel,
 			systemPrompt,
 			userPrompt,
+			"job_smart_extraction",
 			EXTRACTION_JSON_SCHEMA,
 			parseExtraction,
 			460,
-			true,
-		);
-		const neurons = estimateNeurons(
-			options.fallbackModel,
-			fallback.promptTokens,
-			fallback.completionTokens,
+			"json_schema",
 		);
 		return {
 			extraction: fallback.data,
-			modelUsed: options.fallbackModel,
+			modelUsed: fallback.modelUsed,
 			promptTokens: fallback.promptTokens,
 			completionTokens: fallback.completionTokens,
-			estimatedNeurons: neurons,
+			estimatedNeurons: fallback.estimatedNeurons,
 		};
 	} catch (fallbackErr) {
 		if (isQuotaOrRateLimitError(fallbackErr)) throw fallbackErr;
-		const relaxed = await runStructuredModel(
-			ai,
-			options.fallbackModel,
-			systemPrompt,
-			userPrompt,
-			EXTRACTION_JSON_SCHEMA,
-			parseExtraction,
-			460,
-			false,
-		);
-		const neurons = estimateNeurons(
-			options.fallbackModel,
-			relaxed.promptTokens,
-			relaxed.completionTokens,
-		);
-		return {
-			extraction: relaxed.data,
-			modelUsed: options.fallbackModel,
-			promptTokens: relaxed.promptTokens,
-			completionTokens: relaxed.completionTokens,
-			estimatedNeurons: neurons,
-		};
+		try {
+			const jsonObj = await runStructuredModel(
+				registry,
+				options.fallbackModel,
+				systemPrompt,
+				userPrompt,
+				"job_smart_extraction",
+				EXTRACTION_JSON_SCHEMA,
+				parseExtraction,
+				460,
+				"json_object",
+			);
+			return {
+				extraction: jsonObj.data,
+				modelUsed: jsonObj.modelUsed,
+				promptTokens: jsonObj.promptTokens,
+				completionTokens: jsonObj.completionTokens,
+				estimatedNeurons: jsonObj.estimatedNeurons,
+			};
+		} catch (jsonObjErr) {
+			if (isQuotaOrRateLimitError(jsonObjErr)) throw jsonObjErr;
+			const promptOnly = await runStructuredModel(
+				registry,
+				options.fallbackModel,
+				systemPrompt,
+				userPrompt,
+				"job_smart_extraction",
+				EXTRACTION_JSON_SCHEMA,
+				parseExtraction,
+				460,
+				"prompt_only",
+			);
+			return {
+				extraction: promptOnly.data,
+				modelUsed: promptOnly.modelUsed,
+				promptTokens: promptOnly.promptTokens,
+				completionTokens: promptOnly.completionTokens,
+				estimatedNeurons: promptOnly.estimatedNeurons,
+			};
+		}
 	}
 }

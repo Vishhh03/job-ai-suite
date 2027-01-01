@@ -1,8 +1,11 @@
+import type { AiKeySource } from "../ai/providers.ts";
 import type { DashboardMetrics } from "../db/repository.ts";
 import {
 	ADAPTER_TYPES,
+	BUILTIN_AI_PROVIDERS,
 	ROLE_CATEGORIES,
 	type AppSettingsRow,
+	type BuiltinAiProviderId,
 	type JobRow,
 	type ScrapeRunRow,
 	type SourceRow,
@@ -210,6 +213,12 @@ export function renderJobsBoardPage(input: {
 	dailyBrowserMsSoftLimit: number;
 	cfAccountId?: string;
 	cfTokenSource?: "env" | "settings" | null;
+	aiProvider?: BuiltinAiProviderId;
+	aiBaseUrl?: string;
+	aiDecisionModel?: string;
+	aiExtractModel?: string;
+	aiFallbackModel?: string;
+	aiKeySource?: AiKeySource;
 	notice?: { type: "ok" | "err" | "warn"; text: string } | null;
 }): string {
 	const {
@@ -225,6 +234,12 @@ export function renderJobsBoardPage(input: {
 		dailyBrowserMsSoftLimit,
 		cfAccountId = "",
 		cfTokenSource = null,
+		aiProvider = "workers-ai",
+		aiBaseUrl = "",
+		aiDecisionModel = "",
+		aiExtractModel = "",
+		aiFallbackModel = "",
+		aiKeySource = "none",
 		notice,
 	} = input;
 
@@ -717,6 +732,54 @@ export function renderJobsBoardPage(input: {
 					</div>`
 					: ""
 			}
+
+			<form method="post" action="/admin/settings" class="settings-fieldset">
+				<legend>AI Provider &amp; Model Routing</legend>
+				<p class="field-hint">${
+					aiProvider === "workers-ai"
+						? `Active: <code>workers-ai</code> (${escapeHtml(aiDecisionModel)} &rarr; ${escapeHtml(aiExtractModel)}).`
+						: aiKeySource === "env"
+							? `Active: <code>${escapeHtml(aiProvider)}</code> using Worker secret API key.`
+							: aiKeySource === "settings"
+								? `Active: <code>${escapeHtml(aiProvider)}</code> using AES-256-GCM encrypted API key.`
+								: `Active: <code>${escapeHtml(aiProvider)}</code> (configure an API key below).`
+				}</p>
+				<div class="settings-grid">
+					<div class="field">
+						<label for="ai-provider">AI Provider</label>
+						<select id="ai-provider" name="ai_provider">
+							${BUILTIN_AI_PROVIDERS.map(
+								(p) =>
+									`<option value="${escapeHtml(p)}"${aiProvider === p ? " selected" : ""}>${escapeHtml(p)}</option>`,
+							).join("")}
+						</select>
+					</div>
+					<div class="field">
+						<label for="ai-base-url">Custom Base URL (optional)</label>
+						<input id="ai-base-url" type="url" name="ai_base_url" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escapeHtml(aiBaseUrl)}" placeholder="Required for openai-compatible (e.g. https://openrouter.ai/api/v1)" />
+					</div>
+					<div class="field">
+						<label for="ai-decision-model">Decision Gate Model (supports provider:model)</label>
+						<input id="ai-decision-model" type="text" name="ai_decision_model" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escapeHtml(settings.ai_decision_model ?? "")}" placeholder="${escapeHtml(aiDecisionModel || "Default for provider")}" />
+					</div>
+					<div class="field">
+						<label for="ai-extract-model">Smart Extractor Model</label>
+						<input id="ai-extract-model" type="text" name="ai_extract_model" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escapeHtml(settings.ai_extract_model ?? "")}" placeholder="${escapeHtml(aiExtractModel || "Default for provider")}" />
+					</div>
+					<div class="field">
+						<label for="ai-fallback-model">Fallback Model</label>
+						<input id="ai-fallback-model" type="text" name="ai_fallback_model" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escapeHtml(settings.ai_fallback_model ?? "")}" placeholder="${escapeHtml(aiFallbackModel || "Default for provider")}" />
+					</div>
+					<div class="field">
+						<label for="ai-api-key">Provider API Key</label>
+						<div class="settings-actions">
+							<input id="ai-api-key" class="input-grow" type="password" name="ai_api_key" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="${aiKeySource !== "none" ? "Paste new key to replace" : "Paste Gemini, OpenAI, Anthropic, or compatible key"}" />
+							<button class="btn btn-primary btn-sm" type="submit" name="action" value="save_ai_provider">Save AI Provider</button>
+							${aiKeySource === "settings" ? `<button class="btn btn-sm btn-danger" type="submit" name="action" value="clear_ai_api_key">Clear Key</button>` : ""}
+						</div>
+					</div>
+				</div>
+			</form>
 
 			<form method="post" action="/admin/settings" class="settings-fieldset">
 				<legend>Cloudflare Actual Neurons (GraphQL Analytics)</legend>
